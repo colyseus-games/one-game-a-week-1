@@ -1,8 +1,9 @@
 import assert from "assert";
 
 import type { CafeRoom } from "../src/rooms/CafeRoom.js";
-import { updateProfile } from "../src/profiles.js";
-import { addCopy, starterDeck } from "../src/shared/collection.js";
+import { loadProfile, updateProfile } from "../src/profiles.js";
+import { CHOOSE_SECONDS } from "../src/shared/constants.js";
+import { addCopy, autoEnergy, planetsOf, putDeck, starterDeck } from "../src/shared/collection.js";
 import { readLook } from "../src/shared/grading.js";
 import type { HandCard } from "../src/shared/rules.js";
 import { colyseus, until } from "./server.js";
@@ -63,9 +64,11 @@ describe("CafeRoom", () => {
     const room = await colyseus.createRoom("cafe", {}) as unknown as CafeRoom;
     const player = "tester-with-worn-cards";
     updateProfile(player, (profile) => {
-      profile.deck = starterDeck(["cindra", "vitrix"]);
-      profile.deck.forEach((card, id) => addCopy(profile, card, { id, grade: 1 + (id % 10), graded: id % 2 === 1 }));
+      const cards = starterDeck(["cindra", "vitrix"]);
+      putDeck(profile, { id: 1, name: "Worn", cards, energy: [] });
+      cards.forEach((card, id) => addCopy(profile, card, { id, grade: 1 + (id % 10), graded: id % 2 === 1 }));
     });
+    room.pace = 0.02;
     const owner = await colyseus.connectTo(room as any, { player });
     const other = await colyseus.connectTo(room as any, {});
     let hand: HandCard[] = [];
@@ -201,6 +204,7 @@ describe("CafeRoom", () => {
     const { elapsedTime } = room.clock;
     await until("the bot would have come", () => room.clock.elapsedTime > elapsedTime + 2500);
     assert.deepStrictEqual([room.state.phase, room.state.seconds, room.state.sides[1].bot], ["waiting", 1, false]);
+    room.pace = 0.02;
     const other = await colyseus.connectTo(room as any, {});
     other.onMessage("*", () => {});
     await until("the match of two starts", () => client.state.phase === "playing");
@@ -214,6 +218,55 @@ describe("CafeRoom", () => {
     const second = await wait();
     second.client.send("wait", { bot: true });
     await until("the bot sits down at once", () => second.client.state.sides[1].bot && second.client.state.phase === "playing");
+  });
+
+  /** A player with a deck of each pair of planets, the second one used last. */
+  function withDecks(player: string) {
+    updateProfile(player, (profile) => {
+      profile.starter = true;
+      ([["cindra", "vitrix"], ["mosshara", "nocthra"]] as const).forEach((planets, i) => {
+        // the café's own monsters are in both, so there are two pairs of them
+        const cards = starterDeck([...planets]);
+        cards.forEach((card, n) => addCopy(profile, card, { id: 100 * i + n, grade: 5, graded: false }));
+        putDeck(profile, { id: i + 1, name: `Number ${i + 1}`, cards, energy: autoEnergy(cards, {}) });
+      });
+    });
+    return player;
+  }
+
+  it("counts down once two players sit there, and plays with the decks they switched to until then", async () => {
+    const [one, two] = [withDecks("switches-decks"), withDecks("keeps-the-last-deck")];
+    const room = await colyseus.createRoom("cafe", {}) as unknown as CafeRoom;
+    const a = await colyseus.connectTo(room as any, { player: one }), b = await colyseus.connectTo(room as any, { player: two });
+    for (const client of [a, b]) { client.onMessage("*", () => {}); }
+    await until("both see the countdown", () => [a, b].every((c) => c.state.phase === "choosing" && c.state.seconds <= CHOOSE_SECONDS && c.state.seconds > 0));
+    assert.strictEqual(room.match, null);
+    a.send("pickDeck", { id: 2 });
+    a.send("pickDeck", { id: 1 });
+    b.send("pickDeck", { id: 5 }); // there's none
+    b.send("pickDeck", { id: "1" });
+    await until("the match starts", () => b.state.phase === "playing");
+    assert.deepStrictEqual(room.match.sides.map(({ planets }) => planets), [["cindra", "vitrix"], ["mosshara", "nocthra"]]);
+    await until("it's the deck they used last now", () => loadProfile(one).current === 1);
+    assert.deepStrictEqual(planetsOf(loadProfile(one).decks[0].cards), ["cindra", "vitrix"]);
+    assert.ok(!JSON.stringify(b.state.toJSON()).includes("Number"), "nobody else learns the names of their decks");
+  });
+
+  it("goes back to waiting when someone leaves during the countdown", async () => {
+    const room = await colyseus.createRoom("cafe", {}) as unknown as CafeRoom;
+    const a = await colyseus.connectTo(room as any, {}), b = await colyseus.connectTo(room as any, {});
+    for (const client of [a, b]) { client.onMessage("*", () => {}); }
+    await until("the countdown runs", () => a.state.phase === "choosing");
+    await b.leave();
+    await until("the other one waits again", () => a.state.phase === "waiting" && a.state.sides[1].name === "");
+    assert.strictEqual(room.locked, false, "someone else can sit down");
+    const { elapsedTime } = room.clock;
+    await until("the countdown would be over", () => room.clock.elapsedTime > elapsedTime + CHOOSE_SECONDS * 1000 + 500);
+    assert.strictEqual(room.match, null);
+    room.pace = 0.02;
+    const c = await colyseus.connectTo(room as any, {});
+    c.onMessage("*", () => {});
+    await until("the match starts with the next one", () => c.state.phase === "playing");
   });
 
   it("gives a leaver's seat to a bot", async () => {

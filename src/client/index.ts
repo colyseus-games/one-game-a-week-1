@@ -260,6 +260,7 @@ async function main() {
     sound: openSounds,
     cancel: leaveTable,
     wait: (bot) => { tooltip.hide(); room?.send("wait", { bot }); },
+    pickDeck: (id) => room?.send("pickDeck", { id }),
   });
   const guide = createGuide(tooltip, {
     go: followStep,
@@ -325,9 +326,15 @@ async function main() {
     if (actionOf(m, gear).action.aim === "table") { send({ type: "activate", monster, gear }); } else { acting = { monster, gear, aiming: true }; }
     hovered = {};
   });
+  /** Returns whether the server is there to hear it. */
+  function tellFloor(type: "deck" | "deleteDeck", data: object): boolean {
+    if (!floor) { say("Reconnecting… Try again in a moment", COLORS.danger); }
+    floor?.send(type, data);
+    return floor !== null;
+  }
   const deckView = createDeckView(art, {
-    save: (cards) => floor?.send("deck", { cards }),
-    saveEnergy: (cards) => floor?.send("energy", { cards }),
+    save: (deck) => tellFloor("deck", deck),
+    remove: (id) => tellFloor("deleteDeck", { id }),
     buy: (ware) => floor?.send("buy", { ware }),
     sell: (card, ids) => floor?.send("sell", { card, ids }),
     grade: (card, id) => floor?.send("grade", { card, id }),
@@ -666,7 +673,7 @@ async function main() {
   function backToMenu() {
     if (room || connecting) { floor?.send("stand"); }
     if (room && !watching) { audio.play("chair"); }
-    if (room?.state?.lesson) { floor?.send("profile"); } // it may be one more step done
+    if (room && !watching) { floor?.send("profile"); } // a step done, or another deck played last
     audio.setScene("cafe");
     room = null;
     connecting = false;
@@ -874,6 +881,11 @@ async function main() {
     if (state.phase === "waiting") {
       if (state.patient) { menu.showWaiting("Waiting for a player…", "Your chair is saved, and no bot will come", true); }
       else { menu.showWaiting("Finding an opponent…", `A bot sits down in ${state.seconds}s`, false); }
+      return;
+    }
+    if (state.phase === "choosing") {
+      menu.showWaiting("Choose your deck", `You play ${nameOf(1 - seat)}`, null, state.seconds);
+      if (state.seconds !== lastSeconds) { lastSeconds = state.seconds; audio.play("timer"); }
       return;
     }
     // someone who plays a bot is the one to follow
@@ -1509,8 +1521,7 @@ async function main() {
       if (grading.isOpen()) { return grading.press(); }
       if (trade.isOpen()) { return trade.escape(); }
       if (menu.ordering() && !covered()) { return menu.showFloor(); }
-      account.close();
-      deckView.hide();
+      if (account.isOpen()) { account.close(); } else { deckView.leave(); }
     }
     if (e.repeat || e.code !== "Space") { return; }
     e.preventDefault();
@@ -1518,7 +1529,7 @@ async function main() {
     if (grading.isOpen()) { grading.press(); }
     else if (trade.isOpen()) { trade.press(); }
     else if (booster.isOpen()) { booster.press(); }
-    else if (deckView.isOpen()) { deckView.hide(); }
+    else if (deckView.isOpen()) { deckView.leave(); }
     else if (menu.root.visible) { audio.play("click"); menu.press(); }
     else if (lastPhase !== "over") { endTurn(); }
   });
@@ -1776,7 +1787,7 @@ async function main() {
 
   /** In a room with everything it shows: the match, or the café with your guest in it and what you own. */
   const arrived = () => match !== null
-    || (!connecting && !signingIn && scene.lobby.joined() && profile !== null && (!room || room.state?.phase === "waiting"));
+    || (!connecting && !signingIn && scene.lobby.joined() && profile !== null && (!room || room.state?.phase === "waiting" || room.state?.phase === "choosing"));
   /** The first frames are slow, so they pass behind the loading screen. */
   let framesLeft = 3;
   let lastHovered: HandSprite | undefined;

@@ -3,8 +3,8 @@ import { CafeState, ChainState, MonsterState, MoonState, PlayState, SideState, t
 import { nextAction } from "../shared/bot.js";
 import { discordName, loadProfile, updateProfile } from "../profiles.js";
 import { CARDS, PLANET_IDS, type PlanetId } from "../shared/cards.js";
-import { MIN_ACTIONS, autoEnergy, buildDeck, deckLooks, finishStep, payMatch, planetsOf, starterDeck, whyNotDeck } from "../shared/collection.js";
-import { BOT_WAIT_SECONDS, FINISHER_SECONDS, MOONS, RECONNECT_SECONDS, SHOWDOWN_SECONDS, SPECTATORS, TURN_SECONDS } from "../shared/constants.js";
+import { MIN_ACTIONS, autoEnergy, buildDeck, deckLooks, deckToPlay, finishStep, payMatch, planetsOf, starterDeck } from "../shared/collection.js";
+import { BOT_WAIT_SECONDS, CHOOSE_SECONDS, FINISHER_SECONDS, MOONS, RECONNECT_SECONDS, SHOWDOWN_SECONDS, SPECTATORS, TURN_SECONDS } from "../shared/constants.js";
 import { BOT_NAME, GUEST_NAMES, isNameOf, uniqueName } from "../shared/lobby.js";
 import {
   act, activeSeat, clash, createMatch, finishTurn, mayRespond, startTurn, whyNot,
@@ -70,6 +70,12 @@ export class CafeRoom extends Room<{ state: CafeState }> {
   private seats = ["", ""];
   /** Whose profile each seat plays with and earns for. "" for a bot. Never in the state: it works like a password. */
   protected players = ["", ""];
+  /** The id of the deck each picked at the table, or 0. Nobody else is told. */
+  private picked = [0, 0];
+  /** Who chose to wait for a player, or -1. */
+  private patientSeat = -1;
+  /** Counts down until the match of two players starts. */
+  private countdown: Delayed | null = null;
   protected decks: string[][] = [[], []];
   /** The energy deck that goes with each. */
   private energies: string[][] = [[], []];
@@ -104,7 +110,13 @@ export class CafeRoom extends Room<{ state: CafeState }> {
     wait: (client: Client, data: any) => {
       if (this.state.phase !== "waiting" || !this.seats.includes(client.sessionId) || typeof data?.bot !== "boolean") { return; }
       this.state.patient = !data.bot;
+      this.patientSeat = this.seats.indexOf(client.sessionId);
       if (data.bot) { this.callBot(); }
+    },
+    /** Which of their decks to play with, as often as they like until the match starts. */
+    pickDeck: (client: Client, data: any) => {
+      const seat = this.seats.indexOf(client.sessionId);
+      if (seat !== -1 && Number.isInteger(data?.id) && (this.state.phase === "waiting" || this.state.phase === "choosing")) { this.picked[seat] = data.id; }
     },
     rematch: (client: Client) => {
       const side = this.state.sides[this.seats.indexOf(client.sessionId)];
@@ -137,12 +149,19 @@ export class CafeRoom extends Room<{ state: CafeState }> {
     side.connected = true;
     side.planets.clear();
     side.planets.push(...choosePlanets(options?.planets));
-    if (!this.seats.includes("")) { this.startMatch(); }
+    if (!this.seats.includes("")) { this.chooseDecks(); }
+  }
+
+  /** Both players are there: a moment to switch decks, then the match starts. */
+  private chooseDecks() {
+    this.state.phase = "choosing";
+    this.state.seconds = CHOOSE_SECONDS;
+    this.countdown = this.clock.setInterval(() => { if (--this.state.seconds === 0) { this.startMatch(); } }, 1000 * this.pace);
   }
 
   onDrop(client: Client) {
     // Before and after a match there's nothing to come back to: free the seat at once.
-    if (this.state.phase === "waiting" || this.state.phase === "over") { return; }
+    if (["waiting", "choosing", "over"].includes(this.state.phase)) { return; }
     const seat = this.seats.indexOf(client.sessionId);
     if (seat !== -1) { this.state.sides[seat].connected = false; }
     this.allowReconnection(client, RECONNECT_SECONDS).catch(() => {});
@@ -160,9 +179,12 @@ export class CafeRoom extends Room<{ state: CafeState }> {
     if (seat === -1) { return; }
     this.seats[seat] = "";
     this.players[seat] = "";
-    if (this.state.phase === "waiting") {
+    this.picked[seat] = 0;
+    if (this.state.phase === "waiting" || this.state.phase === "choosing") {
+      this.countdown?.clear();
+      if (this.state.phase === "choosing") { this.state.phase = "waiting"; this.state.seconds = BOT_WAIT_SECONDS; }
       this.state.sides[seat].name = "";
-      this.state.patient = false;
+      if (this.patientSeat === seat) { this.state.patient = false; }
     } else {
       this.seatBot(seat);
       if (this.state.phase === "over") { this.tryRematch(); }
@@ -210,6 +232,7 @@ export class CafeRoom extends Room<{ state: CafeState }> {
   }
 
   protected startMatch() {
+    this.countdown?.clear();
     this.lock();
     this.maxClients = 2 + SPECTATORS;
     for (const side of this.state.sides) { side.rematch = false; }
@@ -251,11 +274,14 @@ export class CafeRoom extends Room<{ state: CafeState }> {
   /** What a bot does next, or null to end its turn. */
   protected think(seat: number): Action | null { return nextAction(this.match, seat); }
 
-  /** The deck a player made, its energy deck and how its cards look, or borrowed ones when they have none. */
+  /** The deck a player picked or played last, its energy deck and how its cards look, or borrowed ones when they have none. */
   private personalDecks(seat: number): [deck: string[], energy: string[], looks: Record<string, string[]>] {
     if (this.players[seat]) {
-      const profile = loadProfile(this.players[seat]), { deck, cards, energy } = profile;
-      if (whyNotDeck(deck, cards) === null) { return [deck, energy, deckLooks(profile, deck)]; }
+      const profile = loadProfile(this.players[seat]), deck = deckToPlay(profile, this.picked[seat]);
+      if (deck) {
+        if (profile.current !== deck.id) { updateProfile(this.players[seat], (saved) => { saved.current = deck.id; }); }
+        return [deck.cards, deck.energy, deckLooks(profile, deck.cards)];
+      }
     }
     const deck = starterDeck(choosePlanets([...this.state.sides[seat].planets]));
     return [deck, autoEnergy(deck, {}), {}];

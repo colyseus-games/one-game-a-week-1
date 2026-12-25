@@ -5,12 +5,12 @@ import type { CafeRoom } from "../src/rooms/CafeRoom.js";
 import { CARDS, PLANET_IDS, type PlanetId } from "../src/shared/cards.js";
 import {
   BOOSTER, BOOSTER_PRICE, CARD_PRICE, COINS, COPIES, DECK_MIN, ENERGY_BOOSTER_PRICE, ENERGY_UPGRADES, SELL_COINS, STAMPS, SUPER_CHANCE, START_COINS, addCopy, deckLooks, autoDeck, autoEnergy, boosterPool, buyPrice, changeEnergy, copiesIn, fitEnergy, freshProfile, isEnergy, openBooster, openEnergyBooster, payMatch,
-  planetsOf, sellPrice, sellable, spares, starterDeck, whyNotAdd, whyNotDeck, type OwnProfile,
+  deckToPlay, freeFor, planetsOf, putDeck, sellPrice, sellable, spares, starterDeck, whyNotAdd, whyNotDeck, whyNotSave, type OwnProfile,
 } from "../src/shared/collection.js";
 import { PLANET_PILE } from "../src/shared/constants.js";
 import { AGAIN_CHANCE, GRADE_WORTH, GRADING_FEE, NEW_GRADES, gradeAt, improveChance, newCopy, readLook, readWare, wareKey, type Copy } from "../src/shared/grading.js";
 import { loadStock, restock, stock } from "../src/shop.js";
-import { db, savePlayer } from "../src/storage.js";
+import { db, loadPlayer, savePlayer } from "../src/storage.js";
 import { colyseus, until } from "./server.js";
 
 const count = (deck: string[]) => deck.reduce<Record<string, number>>((all, id) => ({ ...all, [id]: (all[id] ?? 0) + 1 }), {});
@@ -201,7 +201,25 @@ describe("collecting", () => {
   it("reads profiles saved by older versions", () => {
     const player = playerOf("an old key of 24 letters");
     savePlayer(player, { coins: 5, deck: ["gone", "cindra-m1"] });
-    assert.deepStrictEqual(loadProfile(player), { ...freshProfile(), coins: 5, deck: ["cindra-m1"], energy: Array(PLANET_PILE).fill("cindra-e1"), account: null, discord: null });
+    assert.deepStrictEqual(loadProfile(player), { ...freshProfile(), coins: 5, decks: [{ id: 1, name: "My deck", cards: ["cindra-m1"], energy: Array(PLANET_PILE).fill("cindra-e1") }], current: 1, account: null, discord: null });
+    updateProfile(player, (profile) => { profile.coins++; });
+    assert.ok(!("deck" in loadPlayer<object>(player)), "it's only saved the new way");
+    assert.strictEqual(loadProfile(player).decks.length, 1);
+  });
+
+  it("lets each copy of a card be in one deck only", () => {
+    const profile = { ...freshProfile(), cards: {}, copies: {} };
+    for (let id = 0; id < 3; id++) { addCopy(profile, "cindra-m1", { id, grade: 5, graded: false }); addCopy(profile, "cindra-e4", { id, grade: 5, graded: false }); }
+    putDeck(profile, { id: 1, name: "One", cards: ["cindra-m1"], energy: ["cindra-e4", "cindra-e1"] });
+    assert.deepStrictEqual(freeFor(profile, 2), { "cindra-m1": 2, "cindra-e4": 2 });
+    assert.deepStrictEqual(freeFor(profile, 1), { "cindra-m1": 3, "cindra-e4": 3 }, "its own copies are its own");
+    putDeck(profile, { id: 2, name: "Two", cards: ["cindra-m1", "cindra-m1"], energy: [] });
+    assert.strictEqual(sellable(profile, "cindra-m1"), 0);
+    assert.deepStrictEqual(spares(profile, "cindra-m1"), [], "a third copy isn't a spare while a deck has it");
+    assert.match(whyNotSave(["cindra-m1"], freeFor(profile, 3)), /another deck/);
+    assert.strictEqual(whyNotSave(["cindra-m1"], freeFor(profile, 1)), null, "too few cards can be saved");
+    assert.strictEqual(profile.current, 2);
+    assert.strictEqual(deckToPlay(profile), null, "but not played");
   });
 });
 
@@ -238,7 +256,7 @@ describe("collecting in the café", () => {
     lobby.send("starter", { planets: ["cindra", "nocthra"] });
     lobby.send("starter", { planets: ["vitrix", "mosshara"] });
     await until("a second one is refused", () => got.denied.length === 2);
-    assert.deepStrictEqual(planetsOf(got.profile.deck), ["cindra", "nocthra"]);
+    assert.deepStrictEqual(planetsOf(got.profile.decks[0].cards), ["cindra", "nocthra"]);
     lobby.send("booster", { planet: "nonsense", known });
     for (let i = 0; i < 2; i++) {
       lobby.send("booster", { planet: "vitrix", known });
@@ -295,7 +313,7 @@ describe("collecting in the café", () => {
     updateProfile(playerOf(seller.key), (profile) => { for (let id = 1; id <= 5; id++) { addCopy(profile, card, id === 5 ? { id, grade: 9, graded: true } : { id, grade: 3, graded: false }); } });
     seller.lobby.send("sell", { card, ids: [1, 1, 77] });
     await until("one they don't have is refused", () => seller.got.denied.length === 1);
-    const [own] = seller.got.profile.deck;
+    const [own] = seller.got.profile.decks[0].cards;
     seller.lobby.send("sell", { card: own, ids: [seller.got.profile.copies[own][0].id] });
     await until("cards in the deck stay", () => seller.got.denied.length === 2);
     seller.lobby.send("sell", { card, ids: [1, 2, 3, 5] });
@@ -366,10 +384,11 @@ describe("collecting in the café", () => {
   it("saves an energy deck, and keeps its cards from being sold", async () => {
     const { lobby, got, key } = await enter();
     lobby.send("starter", { planets: ["cindra", "nocthra"] });
-    await until("the energy deck comes with the deck", () => got.profile.energy.length === PLANET_PILE);
+    await until("the energy deck comes with the deck", () => got.profile.decks[0]?.energy.length === PLANET_PILE);
+    const [deck] = got.profile.decks;
     updateProfile(playerOf(key), (profile) => { addCopy(profile, "cindra-e4", { id: 7, grade: 5, graded: false }); });
-    lobby.send("energy", { cards: ["cindra-e4", "cindra-e4", ...got.profile.energy.slice(0, 10)] });
-    await until("it's saved, with the one they own", () => copiesIn(got.profile.energy, "cindra-e4") === 1 && got.profile.energy.length === PLANET_PILE);
+    lobby.send("deck", { ...deck, energy: ["cindra-e4", "cindra-e4", ...deck.energy.slice(0, 10)] });
+    await until("it's saved, with the one they own", () => copiesIn(got.profile.decks[0].energy, "cindra-e4") === 1 && got.profile.decks[0].energy.length === PLANET_PILE);
     lobby.send("sell", { card: "cindra-e4", ids: [7] });
     await until("it stays", () => got.denied.length === 1);
     assert.strictEqual(loadProfile(playerOf(key)).cards["cindra-e4"], 1);
@@ -379,17 +398,41 @@ describe("collecting in the café", () => {
     const { lobby, got } = await enter();
     lobby.send("starter", { planets: ["cindra", "nocthra"] });
     await until("the deck is there", () => got.profile.starter);
-    const { deck, coins } = got.profile;
-    const better = [...deck.slice(0, DECK_MIN - 1), "cindra-m6"];
-    lobby.send("deck", { cards: better });
+    const { coins, decks: [{ cards, energy }] } = got.profile;
+    const better = [...cards.slice(0, DECK_MIN - 1), "cindra-m6"];
+    lobby.send("deck", { id: 1, name: "Better", cards: better, energy });
     await until("a card they don't own is refused", () => got.denied.length === 1);
     restock("cindra-m6/5", 1);
     lobby.send("buy", { ware: "constructor/5" });
     lobby.send("buy", { ware: "cindra-m6/5" });
     await until("the card is bought", () => got.profile.cards["cindra-m6"] === 1);
     assert.strictEqual(got.profile.coins, coins - CARD_PRICE.rare);
-    lobby.send("deck", { cards: better });
-    await until("the deck is saved", () => got.profile.deck.includes("cindra-m6"));
+    lobby.send("deck", { id: 1, name: "  Better <k>\n", cards: better, energy });
+    await until("the deck is saved", () => got.profile.decks[0].cards.includes("cindra-m6"));
+    assert.strictEqual(got.profile.decks[0].name, "Better k");
+  });
+
+  it("saves up to 6 decks, never the same copy in two, and takes them apart again", async () => {
+    const { lobby, got } = await enter();
+    lobby.send("starter", { planets: ["cindra", "nocthra"] });
+    await until("the deck is there", () => got.profile.starter);
+    const [{ cards }] = got.profile.decks, [card] = cards;
+    lobby.send("deck", { id: 2, name: "Second", cards: [card], energy: [] });
+    await until("both copies are in the first deck", () => got.denied.length === 1);
+    lobby.send("deck", { id: 1, name: "First", cards: cards.slice(1), energy: [] });
+    lobby.send("deck", { id: 2, name: "Second", cards: [card], energy: [] });
+    await until("one copy each", () => got.profile.decks.length === 2);
+    assert.strictEqual(got.profile.current, 2);
+    lobby.send("sell", { card, ids: [got.profile.copies[card][0].id] });
+    await until("neither can be sold", () => got.denied.length === 2);
+    for (const id of [0, 7, 1.5, "3"]) { lobby.send("deck", { id, name: "Nowhere", cards: [], energy: [] }); }
+    for (let id = 3; id <= 6; id++) { lobby.send("deck", { id, name: "", cards: [], energy: [] }); }
+    await until("there are six", () => got.profile.decks.length === 6);
+    assert.deepStrictEqual(got.profile.decks.map(({ name }) => name), ["First", "Second", "Deck 3", "Deck 4", "Deck 5", "Deck 6"]);
+    lobby.send("deleteDeck", { id: 2 });
+    lobby.send("deck", { id: 1, name: "First", cards, energy: [] });
+    await until("its card is free again", () => got.profile.decks.length === 5 && got.profile.decks[0].cards.length === cards.length);
+    assert.strictEqual(got.denied.length, 2);
   });
 
   it("turns a guest into an account that works from another browser, and logs out", async () => {
@@ -439,7 +482,7 @@ describe("collecting in the café", () => {
     cafe.pace = 0.002;
     cafe.state.seconds = 1;
     await until("the deck is dealt", () => deck);
-    assert.deepStrictEqual(deck, [...got.profile.deck].sort());
+    assert.deepStrictEqual(deck, [...got.profile.decks[0].cards].sort());
     assert.ok(!JSON.stringify(match.state.toJSON()).includes(playerOf(key)));
     (cafe as any).actions[0] = 3; // took part
     await until("the match ends", () => {

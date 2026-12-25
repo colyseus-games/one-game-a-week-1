@@ -539,7 +539,7 @@ export function createLobby(view: View3D, floorTexture: Texture) {
     if (!self() || seated()) { return -1; }
     let best = -1;
     TABLES.forEach((t, i) => {
-      if (distance(t, me) < REACH && state.tables[i]?.status === "playing" && (best === -1 || distance(t, me) < distance(TABLES[best], me))) { best = i; }
+      if (distance(t, me) < REACH && state.tables[i]?.status === "playing" && state.tables[i].preview && (best === -1 || distance(t, me) < distance(TABLES[best], me))) { best = i; }
     });
     return best;
   }

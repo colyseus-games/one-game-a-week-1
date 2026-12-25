@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadProfile, playerOf, swapCards, updateProfile } from "../src/profiles.js";
 import type { LobbyRoom } from "../src/rooms/LobbyRoom.js";
-import { addCopy, starterDeck, type Profile } from "../src/shared/collection.js";
+import { addCopy, putDeck, starterDeck, type Profile } from "../src/shared/collection.js";
 import { WEAR_LOOKS, lookOf, type Copy } from "../src/shared/grading.js";
 import { readPull } from "../src/shared/lobby.js";
 import { TRADE_MAX, TRADE_PAUSE_MS, handOver, readOffer, type TradeEnd, type TradeView } from "../src/shared/trading.js";
@@ -49,7 +49,7 @@ describe("swapping cards", () => {
   });
 
   it("changes nothing when a side can't give all of it, or both sides are one player", () => {
-    owner("ana", { "cindra-m1": [copy(1), copy(2)] }, (profile) => { profile.deck = ["cindra-m1"]; });
+    owner("ana", { "cindra-m1": [copy(1), copy(2)] }, (profile) => { putDeck(profile, { id: 1, name: "Deck", cards: ["cindra-m1"], energy: [] }); });
     owner("ben", { "vitrix-m1": [copy(7)] });
     const before = [loadPlayer("ana"), loadPlayer("ben")];
     const bens = [{ card: "vitrix-m1", id: 7 }];
@@ -200,7 +200,7 @@ describe("trading in the café", () => {
 
   it("notices when an offered card was sold in the meantime, and keeps what the deck needs", async () => {
     const room = await create();
-    const a = await enter(room, { "cindra-m1": [copy(1), copy(2), copy(3)] }, (profile) => { profile.deck = ["cindra-m1", "cindra-m1"]; });
+    const a = await enter(room, { "cindra-m1": [copy(1), copy(2), copy(3)] }, (profile) => { for (const id of [1, 2]) { putDeck(profile, { id, name: "Deck", cards: ["cindra-m1"], energy: [] }); } });
     const b = await enter(room, { "vitrix-m1": [copy(9)] });
     await start(a, b);
     await offer(a, b, [{ card: "cindra-m1", id: 1 }, { card: "cindra-m1", id: 2 }]);

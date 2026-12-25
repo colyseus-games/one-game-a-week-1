@@ -19,5 +19,7 @@ export const TURN_SECONDS = 45;
 /** To play a Trick or pass in a showdown. The turn's own clock stops meanwhile. */
 export const SHOWDOWN_SECONDS = 15;
 export const BOT_WAIT_SECONDS = 10;
+/** Once two players sit at a table: time to pick another deck before the match starts. */
+export const CHOOSE_SECONDS = 5;
 export const RECONNECT_SECONDS = 30;
 export const FINISHER_SECONDS = 3;

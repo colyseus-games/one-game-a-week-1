@@ -1,6 +1,6 @@
 import { Container, Graphics, Rectangle } from "pixi.js";
 import { CARDS, PLANETS, PLANET_IDS } from "../shared/cards.js";
-import { copiesIn, freshProfile, isEnergy, isLent, sellable, type OwnProfile } from "../shared/collection.js";
+import { freshProfile, isLent, sellable, takes, type OwnProfile } from "../shared/collection.js";
 import { gradeName, type Copy } from "../shared/grading.js";
 import { TRADE_ASK_SECONDS, TRADE_MAX, TRADE_PAUSE_MS, type Offered, type TradeCard, type TradeEnd, type TradeView } from "../shared/trading.js";
 import { CARD_HEIGHT, CARD_WIDTH, type CardArt, type CardView } from "./cardArt.js";
@@ -393,7 +393,7 @@ export function createTrade(art: CardArt, actions: { offer(cards: Offered[]): vo
         bigCard.show(card, copy);
         bigCard.scale.set(scale * caseFit(copy));
         const owned = profile.cards[card] ?? 0;
-        bigNote.text = `${copy.graded ? `Grade ${copy.grade}, ${gradeName(copy.grade)}` : "No grade yet"}\n${owned ? `You have ${owned}${copiesIn(isEnergy(CARDS[card]) ? profile.energy : profile.deck, card) ? ", in your deck too" : ""}` : "You don't have this card yet"}`;
+        bigNote.text = `${copy.graded ? `Grade ${copy.grade}, ${gradeName(copy.grade)}` : "No grade yet"}\n${owned ? `You have ${owned}${profile.decks.some((deck) => takes(deck, card)) ? ", in your decks too" : ""}` : "You don't have this card yet"}`;
         bigNote.style.fill = copy.graded ? gradeColor(copy.grade) : COLORS.text;
         bigNote.position.set(0, (CARD_HEIGHT * scale) / 2 + 12);
         const half = (CARD_WIDTH * scale) / 2 + 24;

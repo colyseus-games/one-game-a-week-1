@@ -1,5 +1,5 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { NAME_LENGTH, PASSWORD_LENGTH, addCopy, fitEnergy, freshProfile, isCard, takeCopy, type OwnProfile, type Profile } from "./shared/collection.js";
+import { NAME_LENGTH, PASSWORD_LENGTH, addCopy, fitEnergy, freeFor, freshProfile, isCard, takeCopy, type OwnProfile, type Profile } from "./shared/collection.js";
 import { newCopy, type Copy } from "./shared/grading.js";
 import { readDiscordTicket } from "./discord.js";
 import { cleanName } from "./shared/lobby.js";
@@ -42,17 +42,19 @@ function oldCopy(player: string, card: string, i: number): Copy {
 }
 
 export function loadProfile(player: string): OwnProfile {
-  const saved = loadPlayer<Partial<Profile>>(player);
+  // everyone had one deck before there were several
+  const { deck: only, energy, ...saved } = loadPlayer<Partial<Profile> & { deck?: string[]; energy?: string[] }>(player) ?? {};
   const profile: Profile = { ...freshProfile(), ...saved };
+  if (!saved.decks && only?.length) { Object.assign(profile, { decks: [{ id: 1, name: "My deck", cards: only, energy: energy ?? [] }], current: 1 }); }
   // regulars from before there was a list of first steps know their way around
-  if (saved?.starter && !saved.guide) { profile.guide = { done: ["starter"], hidden: true }; }
+  if (saved.starter && !saved.guide) { profile.guide = { done: ["starter"], hidden: true }; }
   for (const [card, count] of Object.entries(profile.cards)) {
     const copies = profile.copies[card] ?? [];
     if (copies.length !== count) { profile.copies[card] = Array.from({ length: count }, (_, i) => copies[i] ?? oldCopy(player, card, i)); }
   }
   // cards can be taken out of the game
-  profile.deck = profile.deck.filter(isCard);
-  profile.energy = fitEnergy(profile.energy, profile.deck, profile.cards);
+  for (const deck of profile.decks) { deck.cards = deck.cards.filter(isCard); deck.energy = deck.energy.filter(isCard); }
+  for (const deck of profile.decks) { deck.energy = fitEnergy(deck.energy, deck.cards, freeFor(profile, deck.id)); }
   if (!profile.unopened?.pulls.every(({ card }) => isCard(card))) { profile.unopened = null; }
   return { ...profile, account: (accountByPlayer.get(player)?.name as string | undefined) ?? null, discord: discordName(player) };
 }

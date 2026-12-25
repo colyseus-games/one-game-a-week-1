@@ -3,7 +3,7 @@ import { Room, matchMaker, type Client } from "colyseus";
 import type { CafeRoom } from "./CafeRoom.js";
 import { GuestState, LitterState, createLobbyState, type LobbyState } from "./schema/LobbyState.js";
 import { AccountError, discordName, loadProfile, login, logout, playerOf, register, signInWithDiscord, updateProfile } from "../profiles.js";
-import { DECK_MAX, addCopy, boosterPrice, buyPrice, finishStep, isCard, isFree, isPlanet, openBooster, openEnergyBooster, sellPrice, sellable, starterDeck, takeCopy, whyNotDeck, type Profile, type Pull } from "../shared/collection.js";
+import { DECK_MAX, MAX_DECKS, addCopy, boosterPrice, buyPrice, cleanDeckName, finishStep, fitEnergy, freeFor, isCard, isFree, isPlanet, openBooster, openEnergyBooster, putDeck, sellPrice, sellable, starterDeck, takeCopy, whyNotSave, type Profile, type Pull } from "../shared/collection.js";
 import { GRADING_FEE, gradeAt, newCopy, newId, readWare, wareKey } from "../shared/grading.js";
 import { loadStock, restock, stock } from "../shop.js";
 import { Trades } from "../trades.js";
@@ -208,8 +208,9 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
         if (profile.starter) { return "You already have your starter deck"; }
         profile.starter = true;
         finishStep(profile, "starter");
-        profile.deck = starterDeck(planets);
-        for (const id of profile.deck) { addCopy(profile, id, newCopy(Math.random)); }
+        const cards = starterDeck(planets);
+        for (const id of cards) { addCopy(profile, id, newCopy(Math.random)); }
+        putDeck(profile, { id: 1, name: "Starter deck", cards, energy: [] });
       });
     },
     /**
@@ -289,13 +290,13 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
       });
       this.showStock();
     },
-    /** Sells copies of a card to the cashier, who sells them on. Enough for the deck have to stay. */
+    /** Sells copies of a card to the cashier, who sells them on. Enough for all decks have to stay. */
     sell: (client: Client, data: any) => {
       const card = data?.card;
       const ids: unknown[] = Array.isArray(data?.ids) ? [...new Set(data.ids)] : [];
       this.change(client, (profile) => {
         if (!isCard(card) || !ids.length) { return OLD_PAGE; }
-        if (ids.length > sellable(profile, card)) { return "You can only sell cards that aren't in your deck"; }
+        if (ids.length > sellable(profile, card)) { return "You can only sell cards that aren't in your decks"; }
         const sold = ids.map((id) => takeCopy(profile, card, id as number));
         if (!sold.every((copy) => copy)) { return "You don't have that card anymore"; }
         for (const copy of sold) {
@@ -325,22 +326,22 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
       });
       if (result) { client.send("graded", result); }
     },
+    /** Saves a deck in its place, a new one or in place of the one there. Energy cards that don't go with it, or aren't free, are replaced. */
     deck: (client: Client, data: any) => {
-      const deck = data?.cards;
-      if (!Array.isArray(deck) || deck.length > DECK_MAX || !deck.every(isCard)) { return; }
+      const { id, name, cards, energy } = data ?? {};
+      if (!Number.isInteger(id) || id < 1 || id > MAX_DECKS) { return; }
+      if (!Array.isArray(cards) || cards.length > DECK_MAX || !cards.every(isCard)) { return; }
+      if (!Array.isArray(energy) || energy.length > PLANET_PILE || !energy.every(isCard)) { return; }
       this.change(client, (profile) => {
-        const reason = whyNotDeck(deck, profile.cards);
+        if (!profile.starter) { return "Take your free starter deck first"; }
+        const free = freeFor(profile, id), reason = whyNotSave(cards, free);
         if (reason) { return reason; }
-        profile.deck = deck;
+        putDeck(profile, { id, name: cleanDeckName(name, id), cards, energy: fitEnergy(energy, cards, free) });
         finishStep(profile, "deck");
       });
     },
-    /** The energy deck. What doesn't go with the deck, or isn't theirs, is replaced as it's loaded. */
-    energy: (client: Client, data: any) => {
-      const cards = data?.cards;
-      if (!Array.isArray(cards) || cards.length !== PLANET_PILE || !cards.every(isCard)) { return; }
-      this.change(client, (profile) => { profile.energy = cards; });
-    },
+    /** Takes a deck apart. Its cards can go in others then. */
+    deleteDeck: (client: Client, data: any) => this.change(client, (profile) => { profile.decks = profile.decks.filter(({ id }) => id !== data?.id); }),
     register: (client: Client, data: any) => this.account(client, async () => {
       const player = this.players.get(client.sessionId);
       return { player, key: await register(player, data ?? {}) };
@@ -618,7 +619,7 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
       table.status = waiting && !match.locked ? "waiting" : "playing";
       table.bot = !waiting && (a.bot || b.bot);
       table.turn = match.match && phase !== "finisher" && phase !== "over" ? this.chairOf(i, activeSeat(match.match)) : -1;
-      table.text = waiting ? (match.state.patient ? "Waiting for a player" : "Waiting for an opponent") : `${a.name} ${a.score} : ${b.score} ${b.name}`;
+      table.text = phase === "choosing" ? "Choosing their decks" : waiting ? (match.state.patient ? "Waiting for a player" : "Waiting for an opponent") : `${a.name} ${a.score} : ${b.score} ${b.name}`;
     });
   }
 }

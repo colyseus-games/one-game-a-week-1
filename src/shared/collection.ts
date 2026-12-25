@@ -2,7 +2,17 @@ import { CARDS, PLANETS, PLANET_IDS, baseOf, totalCost, type Card, type PlanetId
 import { PLANET_PILE } from "./constants.js";
 import { GRADE_WORTH, lookOf, newCopy, type Copy } from "./grading.js";
 
-/** What each player collects: cards, coins and a deck made of the cards they own. The server keeps it, see `src/profiles.ts`. */
+/** A deck someone built and saved. One with fewer than `DECK_MIN` cards can be saved, but not played. */
+export interface Deck {
+  /** Its place among the player's decks, from 1 to `MAX_DECKS`. */
+  id: number;
+  name: string;
+  cards: string[];
+  /** The energy deck that goes with it. `loadProfile` makes it fit whenever it's read, so it can always be played. */
+  energy: string[];
+}
+
+/** What each player collects: cards, coins and decks made of the cards they own. The server keeps it, see `src/profiles.ts`. */
 export interface Profile {
   coins: number;
   /** Has picked up the free starter deck. */
@@ -11,9 +21,10 @@ export interface Profile {
   cards: Record<string, number>;
   /** Each of those copies with its condition, by card id. Change both together, with `addCopy` and `takeCopy`. */
   copies: Record<string, Copy[]>;
-  deck: string[];
-  /** The energy deck that goes with it. `loadProfile` makes it fit whenever it's read, so it can always be played. */
-  energy: string[];
+  /** In the order of their ids. Each copy of a card is in one of them at most: `freeFor` has what's left for a deck. */
+  decks: Deck[];
+  /** The id of the deck they played or changed last. Read it with `currentDeck` or `deckToPlay`. */
+  current: number;
   /** Finished matches since the last free booster. */
   stamps: number;
   /** Free boosters not opened yet. */
@@ -39,6 +50,8 @@ export type OwnProfile = Profile & { account: string | null; discord: string | n
 /** The most copies of a card in a deck. More can be owned, and sold to the cashier. */
 export const COPIES = 2;
 export const DECK_MIN = 20, DECK_MAX = 25;
+/** How many decks someone can have, and how long their names can be. */
+export const MAX_DECKS = 6, DECK_NAME_LENGTH = 24;
 export const BOOSTER_PRICE = 100;
 /** A booster of three energy cards, from all planets. */
 export const ENERGY_BOOSTER_PRICE = 50;
@@ -76,7 +89,7 @@ export const ENERGY_UPGRADES: { common: [Rarity, number][]; uncommon: [Rarity, n
 
 export const NAME_LENGTH = { min: 3, max: 20 }, PASSWORD_LENGTH = { min: 8, max: 100 };
 
-export const freshProfile = (): Profile => ({ coins: START_COINS, starter: false, cards: {}, copies: {}, deck: [], energy: [], stamps: 0, packs: 0, unopened: null, lastWin: "", guide: { done: [], hidden: false }, tactics: 0 });
+export const freshProfile = (): Profile => ({ coins: START_COINS, starter: false, cards: {}, copies: {}, decks: [], current: 0, stamps: 0, packs: 0, unopened: null, lastWin: "", guide: { done: [], hidden: false }, tactics: 0 });
 
 const all = Object.values(CARDS);
 export const isCard = (id: unknown): id is string => typeof id === "string" && Object.hasOwn(CARDS, id);
@@ -109,31 +122,59 @@ export const bestCopy = (profile: Profile, card: string): Copy | null => bestCop
 /** How the cards of a deck look in a match, by card: it's played with your best copies. */
 export const deckLooks = (profile: Pick<Profile, "copies">, deck: string[]): Record<string, string[]> =>
   Object.fromEntries([...new Set(deck)].map((id) => [id, bestCopies(profile, id).slice(0, copiesIn(deck, id)).map(lookOf)]));
-/** The copies nobody misses: without a grade, the most worn first, as long as enough are left for a deck. */
+/** The copies nobody misses: without a grade, the most worn first, as long as enough are left for a deck and for all they're in. */
 export const spares = (profile: Profile, card: string): Copy[] =>
-  (profile.copies[card] ?? []).filter((copy) => !copy.graded).sort((a, b) => a.grade - b.grade).slice(0, Math.max(0, (profile.cards[card] ?? 0) - useful(CARDS[card])));
+  (profile.copies[card] ?? []).filter((copy) => !copy.graded).sort((a, b) => a.grade - b.grade).slice(0, Math.max(0, Math.min(sellable(profile, card), (profile.cards[card] ?? 0) - useful(CARDS[card]))));
 
 /** The free cards for two planets: two of each of their 1st century commons and of the café's. They're also a deck. */
 export const starterDeck = (planets: PlanetId[]) =>
   all.filter((card) => card.rarity === "common" && card.century === 1 && (!card.planet || planets.includes(card.planet))).flatMap((card) => [card.id, card.id]);
 
 export const copiesIn = (deck: string[], id: string) => deck.filter((other) => other === id).length;
-/** How many copies can be sold: all but those in the deck or the energy deck. */
-export const sellable = (profile: Profile, id: string) => Math.max(0, (profile.cards[id] ?? 0) - copiesIn(profile.deck, id) - (isLent(CARDS[id]) ? 0 : copiesIn(profile.energy, id)));
+/** How many copies of a card a deck takes out of its owner's collection. The café lends common energy cards. */
+export const takes = (deck: Deck, id: string) => (isLent(CARDS[id]) ? 0 : copiesIn(deck.cards, id) + copiesIn(deck.energy, id));
+/** How many copies can be sold: all but those in a deck or an energy deck. */
+export const sellable = (profile: Pick<Profile, "cards" | "decks">, id: string) => Math.max(0, (profile.cards[id] ?? 0) - profile.decks.reduce((sum, deck) => sum + takes(deck, id), 0));
+/** The copies this deck can have, by card: all but those in the other decks. */
+export const freeFor = (profile: Pick<Profile, "cards" | "decks">, deck: number): Record<string, number> => {
+  const { cards } = profile, decks = profile.decks.filter(({ id }) => id !== deck);
+  return Object.fromEntries(Object.keys(cards).map((id) => [id, isCard(id) ? sellable({ cards, decks }, id) : 0]));
+};
+/** The deck they played or changed last. */
+export const currentDeck = (profile: Pick<Profile, "decks" | "current">): Deck | null => profile.decks.find(({ id }) => id === profile.current) ?? profile.decks[0] ?? null;
+/** The decks that can be played. */
+export const playable = (profile: Pick<Profile, "cards" | "decks">) => profile.decks.filter(({ id, cards }) => whyNotDeck(cards, freeFor(profile, id)) === null);
+/** The deck for a match: the one they picked, else the last one, else any that can be played. With none of them it's null. */
+export function deckToPlay(profile: Pick<Profile, "cards" | "decks" | "current">, picked = 0): Deck | null {
+  const decks = playable(profile);
+  return decks.find(({ id }) => id === picked) ?? decks.find(({ id }) => id === profile.current) ?? decks[0] ?? null;
+}
+/** The first place with no deck in it, or null when all are taken. */
+export const freePlace = (decks: Deck[]): number | null => Array.from({ length: MAX_DECKS }, (_, i) => i + 1).find((id) => !decks.some((deck) => deck.id === id)) ?? null;
+/** Adds a deck, or replaces the one with its id. It's the last one changed then. */
+export function putDeck(profile: Pick<Profile, "decks" | "current">, deck: Deck) {
+  profile.decks = [...profile.decks.filter(({ id }) => id !== deck.id), deck].sort((a, b) => a.id - b.id);
+  profile.current = deck.id;
+}
+/** A name for a deck, on one line. The brackets would be read as marks for keywords. */
+export const cleanDeckName = (name: unknown, id: number) =>
+  [...(typeof name === "string" ? name.normalize("NFC").replace(/[\p{C}<>]/gu, "").replace(/\s+/g, " ").trim() : "")].slice(0, DECK_NAME_LENGTH).join("").trim() || `Deck ${id}`;
 export const planetsOf = (deck: string[]) => PLANET_IDS.filter((id) => deck.some((card) => CARDS[card].planet === id));
 
 /** The same with every picture of the card: an alternate one counts like the first. */
 export const copiesOf = (deck: string[], id: string) => deck.filter((other) => baseOf(other) === baseOf(id)).length;
 /** Why this deck can't be played, in words for the player, or null when it can. */
-export function whyNotDeck(deck: string[], owned: Record<string, number>): string | null {
+export const whyNotDeck = (deck: string[], owned: Record<string, number>): string | null =>
+  whyNotSave(deck, owned) ?? (deck.length < DECK_MIN ? `A deck needs ${DECK_MIN} cards` : null);
+/** Why it can't even be saved. A deck with too few cards can, to go on with it later. */
+export function whyNotSave(deck: string[], owned: Record<string, number>): string | null {
   if (deck.some((id) => isEnergy(CARDS[id]))) { return "Energy cards go in the energy deck"; }
   if (planetsOf(deck).length > 2) { return "A deck holds cards of two planets at most"; }
   for (const id of new Set(deck)) {
     const count = copiesIn(deck, id);
     if (copiesOf(deck, id) > COPIES) { return `A deck holds ${COPIES} copies of a card at most`; }
-    if (count > (owned[id] ?? 0)) { return `You don't own that many of ${CARDS[id].name}`; }
+    if (count > (owned[id] ?? 0)) { return `You don't own that many of ${CARDS[id].name}, or another deck has it`; }
   }
-  if (deck.length < DECK_MIN) { return `A deck needs ${DECK_MIN} cards`; }
   if (deck.length > DECK_MAX) { return `A deck holds ${DECK_MAX} cards at most`; }
   return null;
 }

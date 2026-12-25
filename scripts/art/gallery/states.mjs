@@ -1,5 +1,5 @@
 // Takes pictures of the real game in its important states, for looking at them side by side with the ones in
-// Documentation/ArtDirection/images: node scripts/art/gallery/states.mjs <folder> [cafe] [trade] [grade] [match]
+// Documentation/ArtDirection/images: node scripts/art/gallery/states.mjs <folder> [cafe] [decks] [trade] [grade] [match]
 // Two browsers play on a server of their own, whose database lies in a temporary folder, with coins and cards to look at.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -24,7 +24,7 @@ const server = await createServer({ server: { port: 0, hmr: false }, logLevel: "
 await server.listen();
 const { port } = server.httpServer.address();
 const { CARDS } = await server.ssrLoadModule("/src/shared/cards.ts");
-const { freshProfile, starterDeck, addCopy } = await server.ssrLoadModule("/src/shared/collection.ts");
+const { freshProfile, starterDeck, addCopy, putDeck } = await server.ssrLoadModule("/src/shared/collection.ts");
 
 /** A guest with a starter deck, coins, and one or two of most cards, some of them worn and some graded. */
 function guest(key, planets, change = () => {}) {
@@ -33,9 +33,9 @@ function guest(key, planets, change = () => {}) {
     if (i % 5 === 4) { return; }
     for (let n = 0; n <= i % 2; n++) { addCopy(profile, id, { id: i * 10 + n, grade: 1 + ((i * 7 + n * 3) % 10), graded: i % 3 === 0 }); }
   });
-  const deck = starterDeck(planets);
-  Object.assign(profile, Array.isArray(deck) ? { deck } : deck);
-  for (const id of profile.deck) { if (!profile.cards[id]) { addCopy(profile, id, { id: 9000 + Math.floor(Math.random() * 1000), grade: 8, graded: false }); } }
+  const cards = starterDeck(planets);
+  putDeck(profile, { id: 1, name: "Starter deck", cards, energy: [] });
+  for (const id of cards) { while ((profile.cards[id] ?? 0) < 2) { addCopy(profile, id, { id: 9000 + Math.floor(Math.random() * 1000), grade: 8, graded: false }); } }
   change(profile);
   const db = new DatabaseSync(join(state, "game.db"));
   db.exec("PRAGMA busy_timeout = 4000");
@@ -112,6 +112,41 @@ try {
     await page.waitForTimeout(2500);
     await shot(page, "booster-open");
     await page.close();
+  }
+  if (wants("decks")) {
+    const more = (profile) => {
+      const rares = Object.values(CARDS).filter((card) => card.type !== "energy" && !card.altOf && (!card.planet || ["mosshara", "nocthra"].includes(card.planet)) && profile.cards[card.id] && !profile.decks[0].cards.includes(card.id));
+      putDeck(profile, { id: 2, name: "Moss & Moonlight", cards: rares.slice(-23).map(({ id }) => id), energy: [] });
+      putDeck(profile, { id: 3, name: "An unfinished idea", cards: ["vitrix-ninja", "vitrix-koi"].filter((id) => profile.cards[id]), energy: [] });
+      profile.current = 2;
+    };
+    const page = await open(1, ["vitrix", "cindra"], more), phone = await open(2, ["vitrix", "cindra"], more, true);
+    await page.mouse.click(WIDTH - 145, HEIGHT - 49);
+    await page.waitForTimeout(2500);
+    await shot(page, "decks");
+    await page.mouse.click(600, 250);
+    await page.waitForTimeout(2500);
+    await shot(page, "decks-open");
+    await page.mouse.click(1106, 597); // Edit deck
+    await page.waitForTimeout(3000);
+    await shot(page, "decks-editor");
+    await page.mouse.move(1080, 230);
+    await page.waitForTimeout(500);
+    await shot(page, "decks-editor-list");
+    await page.mouse.move(100, 260);
+    await page.waitForTimeout(500);
+    await shot(page, "decks-editor-card");
+    await page.mouse.click(1226, 167); // one card less
+    await page.waitForTimeout(400);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(400);
+    await shot(page, "decks-guard");
+    await page.keyboard.press("Escape");
+    await page.mouse.click(1130, 126); // its energy
+    await page.waitForTimeout(1500);
+    await shot(page, "decks-editor-energy");
+    const taps = [["decks-phone", 195, 754], ["decks-phone-open", 290, 180], ["decks-phone-editor", 270, 800], ["decks-phone-list", 270, 32]];
+    for (const [name, x, y] of taps) { await phone.touchscreen.tap(x, y); await phone.waitForTimeout(2000); await shot(phone, name); }
   }
   if (wants("trade")) {
     // one opens a booster with a super rare in it while the other two watch, then two of them trade
@@ -201,7 +236,8 @@ try {
     const pages = [await open(2, ["vitrix", "cindra"]), await open(3, ["mosshara", "nocthra"])];
     for (const page of pages) { await page.keyboard.press("Space"); await page.waitForTimeout(900); }
     await Promise.all(pages.map((page) => page.waitForSelector("html[data-connected=true]", { state: "attached", timeout: 60_000 })));
-    await pages[0].waitForTimeout(4000);
+    await shot(pages[0], "match-choose");
+    await pages[0].waitForTimeout(9000);
     await shot(pages[0], "match-start");
     // both try to play every card and to move onto every moon, whoever's turn it is: what isn't allowed is refused
     for (let round = 0; round < 4; round++) {

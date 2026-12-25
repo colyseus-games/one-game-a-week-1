@@ -1,25 +1,28 @@
 import { Container, Graphics, Rectangle, type Text } from "pixi.js";
 import { CARDS, CENTURIES, KEYWORDS, PLANETS, PLANET_IDS, TRIGGERS, keywordTerm, keywordsOn, type Card, type Century, totalCost, type Keyword, type PlanetId, type Term, type Trigger } from "../shared/cards.js";
 import { matches, pageMarks, pagesFor } from "../shared/browse.js";
-import { COPIES, DECK_MAX, DECK_MIN, autoDeck, autoEnergy, bestCopy, buyPrice, changeEnergy, copiesIn, freshProfile, isEnergy, isLent, mainPlanets, planetsOf, sellPrice, sellable, spares, whyNotAdd, whyNotDeck, type OwnProfile } from "../shared/collection.js";
+import { COPIES, DECK_MAX, DECK_MIN, DECK_NAME_LENGTH, MAX_DECKS, autoDeck, autoEnergy, bestCopy, buyPrice, changeEnergy, cleanDeckName, copiesIn, currentDeck, fitEnergy, freeFor, freePlace, freshProfile, isEnergy, isLent, mainPlanets, planetsOf, putDeck, sellPrice, sellable, spares, takes, whyNotAdd, whyNotSave, type Deck, type OwnProfile } from "../shared/collection.js";
 import { GRADING_FEE, TOP_GRADE, gradeName, readWare, type Copy } from "../shared/grading.js";
 import { CARD_HEIGHT, CARD_WIDTH, type CardArt, type CardView } from "./cardArt.js";
+import { createDeckList, type Line } from "./deckList.js";
+import { createDeckTiles } from "./deckTiles.js";
+import { createDialog } from "./dialog.js";
 import { drawPlanet } from "./menu.js";
 import { inDiscord } from "./discord.js";
-import { coveredTop, shapeOf, type Shape } from "./screen.js";
-import { createSearchField } from "./searchField.js";
+import { coveredTop, shapeOf, touchZoom, type Shape } from "./screen.js";
+import { createNameField, createSearchField } from "./searchField.js";
 import { drawSetSymbol } from "./setSymbol.js";
 import { audio } from "./sound.js";
 import { COLORS, explainText, frame, label, term, termTags } from "./theme.js";
 import { gradeColor } from "./wear.js";
 import { Button, tile } from "./widgets.js";
 
-/** Reading or building the deck, buying and selling at the cashier, or having cards graded. */
+/** Reading or building decks, buying and selling at the cashier, or having cards graded. */
 type Mode = "deck" | "trade" | "grade";
 /** What each of them can show: `own` is every copy you could sell, `new` those without a grade yet. */
 const VIEWS = { deck: ["mine", "all", "energy", "words"], trade: ["shop", "own", "words"], grade: ["new", "graded", "words"] } as const;
 type View = (typeof VIEWS)[Mode][number];
-const VIEW_NAMES: Record<View, string> = { mine: "Your deck", all: "All cards", energy: "Energy deck", shop: "Buy", own: "Sell", new: "No grade", graded: "Graded", words: "Keywords" };
+const VIEW_NAMES: Record<View, string> = { mine: "Your Decks", all: "All cards", energy: "Energy deck", shop: "Buy", own: "Sell", new: "No grade", graded: "Graded", words: "Keywords" };
 /** The cards of one planet, or the café's, or at a counter the energy cards. */
 type Group = PlanetId | "cafe" | "energy";
 const GROUPS: Group[] = [...PLANET_IDS, "cafe", "energy"];
@@ -134,6 +137,9 @@ function groupIcon(id: Group) {
   };
 }
 
+/** How wide the list of the deck being built is, and how many cards go beside it. */
+const LIST = 300, PER_PAGE_EDITING = 15;
+
 /** On phones Discord lays its own bar over the top of the game, where nothing can be touched. In CSS pixels. */
 function discordBar(): number {
   if (!inDiscord || !matchMedia("(pointer: coarse)").matches) { return 0; }
@@ -146,10 +152,9 @@ function discordBar(): number {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export interface DeckActions {
-  /** A finished deck to play with from now on. */
-  save(deck: string[]): void;
-  /** The energy deck, always a full one. */
-  saveEnergy(energy: string[]): void;
+  /** Saves a deck in its place. Returns whether the server could be asked. */
+  save(deck: Deck): boolean;
+  remove(id: number): boolean;
   /** One of a kind the cashier has, by its `wareKey`. */
   buy(ware: string): void;
   sell(card: string, ids: number[]): void;
@@ -158,23 +163,32 @@ export interface DeckActions {
 }
 
 /**
- * Your deck and your collection, with how many of each card you own. Every view can be narrowed down to a planet, a
+ * Your decks and your collection. "Your Decks" has a tile for each deck, which opens it, and from there the editor: the
+ * collection on the left, the deck on the right and the card you point at between them. Nothing in it is saved before
+ * "Save deck", so every way out of it goes through `guard`. Every view can be narrowed down to a planet, a
  * century or what's typed in the search field, and is split into pages. It has the glossary of keywords too.
  * At the cashier it's where single cards are bought and sold, and at the grading counter where one is picked. There
  * each of your copies has its own place, because no two are in the same shape.
- * On the café floor you build your deck here. During a match, or while watching one, it's only for reading.
+ * On the café floor you build your decks here. During a match, or while watching one, it's only for reading.
  */
 export function createDeckView(art: CardArt, actions: DeckActions) {
   const root = new Container({ visible: false, eventMode: "static" });
   // nothing underneath may react
-  root.on("pointerdown", (e) => { e.stopPropagation(); field.leave(); swipe = { x: e.global.x, y: e.global.y }; });
+  root.on("pointerdown", (e) => { e.stopPropagation(); field.leave(); nameField.leave(); swipe = { x: e.global.x, y: e.global.y, list: list.has(e.global) ? e.global.y : null }; });
+  root.on("globalpointermove", (e) => {
+    if (!swipe || swipe.list === null) { return; }
+    list.scroll((swipe.list - e.global.y) / page.worldTransform.a);
+    swipe.list = e.global.y;
+  });
   root.on("pointerup", (e) => {
+    if (swipe && swipe.list !== null) { swipe = null; return; }
     const across = swipe ? (e.global.x - swipe.x) / page.worldTransform.a : 0, down = swipe ? (e.global.y - swipe.y) / page.worldTransform.a : 0;
     swipe = null;
     if (Math.abs(across) > SWIPE && Math.abs(across) > Math.abs(down) * 1.5) { turnPage(across < 0 ? 1 : -1); }
   });
   root.on("pointerupoutside", () => { swipe = null; });
   root.on("wheel", (e) => {
+    if (list.has(e.global)) { return list.scroll(e.deltaY); }
     // a touchpad goes on for a while after the fingers left: one push turns one page
     const now = performance.now(), rested = now - wheel.last > WHEEL_REST || now - wheel.turned > 600;
     if (now - wheel.last > WHEEL_REST) { wheel.sum = 0; }
@@ -186,7 +200,8 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     turnPage(wheel.sum > 0 ? 1 : -1);
     Object.assign(wheel, { sum: 0, turned: now, waits: true });
   });
-  let swipe: { x: number; y: number } | null = null;
+  /** `list` is where a finger that scrolls the deck's list was last. */
+  let swipe: { x: number; y: number; list: number | null } | null = null;
   const wheel = { sum: 0, last: 0, turned: 0, waits: false };
   const dim = new Graphics();
   const page = new Container();
@@ -262,7 +277,7 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
   status.anchor.set(0.5);
   // changing the deck: right on the card with a mouse, and beside the large card on phones, where fingers have room
   const stepper = new Container({ visible: false, eventMode: "static" });
-  const inDeck = label("", 17, { fontWeight: "800" });
+  const inDeck = label("", 13, { fontWeight: "800", align: "center", lineHeight: 16 });
   inDeck.anchor.set(0.5);
   const takeOne = new Button("−", 36, 36, "quiet", () => change(-1)), addOne = new Button("+", 36, 36, "quiet", () => change(1));
   stepper.addChild(new Graphics().roundRect(-62, -20, 124, 40, 13).fill(COLORS.panel).stroke({ width: 2, color: COLORS.lamp }), takeOne, addOne, inDeck);
@@ -288,18 +303,39 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     refresh();
   });
   const grade = new Button("", SIDE, 58, "primary", () => { audio.play("gradeStamp"); actions.grade(selected.card.id, selected.copy.id); });
-  const auto = new Button("Build it for me", 172, 44, "quiet", () => {
-    if (view === "energy") { return editEnergy(autoEnergy(profile.deck, profile.cards)); }
-    // twice when it would replace a deck, because that's saved at once
-    if (!draft.length || confirmed("auto")) { edit(autoDeck(profile.cards, mainPlanets(profile.cards, draft))); }
+  // at an opened deck
+  const editButton = new Button("Edit deck", SIDE, 58, "primary", () => startEdit(focus(), view === "energy" ? "energy" : "all"));
+  const renameButton = new Button("Rename", (SIDE - 12) / 2, 44, "quiet", () => rename(focus()));
+  const deleteButton = new Button("Delete", (SIDE - 12) / 2, 44, "quiet", () => remove(focus()));
+  // around the list of the deck being built
+  const rack = new Container();
+  const rackBack = new Graphics(), standing = label("", 22, { fontWeight: "900" }), standingNote = label("", 15, { fontWeight: "800" });
+  const cardsChip = createChip("", COLORS.teal, () => { listing = false; open("all"); }), energyChip = createChip("", COLORS.lamp, () => { listing = false; open("energy"); });
+  const listChip = createChip("", COLORS.teal, () => { listing = true; filtering = false; layout(size.width, size.height, pixels); refresh(); });
+  const list = createDeckList({
+    read(card) { held = false; read({ key: card.id, card, copy: bestCopy(profile, card.id) }); },
+    change(card, by) { read({ key: card.id, card, copy: bestCopy(profile, card.id) }); change(by); },
+  });
+  const auto = new Button("Build it for me", LIST - 96, 40, "quiet", () => {
+    if (view === "energy") { return editEnergy(autoEnergy(draft.cards, free())); }
+    // twice when it would replace what's there
+    if (!draft.cards.length || confirmed("auto")) { edit(autoDeck(free(), mainPlanets(free(), draft.cards))); }
     refresh();
   });
-  const clear = new Button("Clear", 96, 44, "quiet", () => { if (confirmed("clear")) { edit([]); } refresh(); });
+  const clear = new Button("Clear", 88, 40, "quiet", () => { if (confirmed("clear")) { edit([]); } refresh(); });
+  const saveButton = new Button("Save deck", LIST, 54, "primary", () => { if (save()) { actions.say("Deck saved", COLORS.teal); } });
+  const backButton = new Button("‹ Back", 104, 40, "quiet", () => goBack());
+  rack.addChild(rackBack, standing, standingNote, list.root, auto, clear, saveButton);
+  const tiles = createDeckTiles(art, {
+    open(id) { opened = id; open("mine"); },
+    create: () => startEdit(null),
+  });
+  const dialog = createDialog();
   const refusal = label("", 15, { fill: COLORS.danger, align: "center", wordWrap: true, wordWrapWidth: SIDE });
   refusal.anchor.set(0.5, 1);
   // at a counter the main button is what you came for
   const done = new Button("Done", SIDE, 58, "primary", hide), leave = new Button("Done", SIDE, 44, "quiet", hide);
-  side.addChild(facts, meaning, worth, status, less, more, amount, sell, sellSpares, buy, grade, auto, clear, refusal, done, leave);
+  side.addChild(facts, meaning, worth, status, less, more, amount, sell, sellSpares, buy, grade, editButton, renameButton, deleteButton, refusal, done, leave);
 
   let view: View = "mine";
   let group: Group | null = null;
@@ -307,9 +343,17 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
   let typed = "";
   let century: Century | null = null;
   let profile: OwnProfile = { ...freshProfile(), account: null, discord: null };
-  /** The deck being built. It stays here, unsaved, while it can't be played yet. */
-  let draft: string[] = [];
-  let dirty = false;
+  /** The deck that's open in "Your Decks", or null for all of them. */
+  let opened: number | null = null;
+  /** The deck in the editor, with what isn't saved yet. */
+  let draft: Deck = { id: 1, name: "", cards: [], energy: [] };
+  let editing = false;
+  /** Unsaved changes from when something else, like a trade, took the screen away. The editor goes on with them the next time. */
+  let parked: Deck | null = null;
+  /** On phones the editor shows the deck's list in place of the collection. */
+  let listing = false;
+  /** What's typed in the dialog that renames a deck. */
+  let naming: string | null = null;
   /** The deck of the match being played, or null outside of one. */
   let playing: string[] | null = null;
   /** The energy deck of that match. */
@@ -336,13 +380,15 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
   /** Every filter starts again at the first page. */
   function filter(change: () => void) { change(); sheet = 0; held = false; fill(); }
   const field = createSearchField((text) => filter(() => { typed = text; }), () => { if (waiting) { layout(waiting.width, waiting.height, pixels); } });
+  const nameField = createNameField(DECK_NAME_LENGTH, (text) => { if (naming !== null) { naming = text; } else { draft.name = text; refresh(); } },
+    () => { if (waiting) { layout(waiting.width, waiting.height, pixels); } }, () => { if (naming !== null) { renamed(); } });
   const views = [...new Set(Object.values(VIEWS).flat())].map((id) => ({
-    id, chip: createChip(VIEW_NAMES[id], id === "mine" || id === "new" ? COLORS.teal : COLORS.lamp, () => open(id), viewIcon(id)),
+    id, chip: createChip(VIEW_NAMES[id], id === "mine" || id === "new" ? COLORS.teal : COLORS.lamp, () => pickView(id), viewIcon(id)),
   }));
   /** On phones the planets, the centuries and the switch are behind a button, and lie where the large card is. */
   let filtering = false;
   const filterChip = createChip("Filter", COLORS.lamp, () => { filtering = !filtering; layout(size.width, size.height, pixels); });
-  const closeChip = createChip("", COLORS.lamp, () => hide(), (g) => g.moveTo(-7, -7).lineTo(7, 7).moveTo(7, -7).lineTo(-7, 7).stroke({ width: 3.5, color: COLORS.text, cap: "round" }));
+  const closeChip = createChip("", COLORS.lamp, () => (editing ? goBack() : hide()), (g) => g.moveTo(-7, -7).lineTo(7, 7).moveTo(7, -7).lineTo(-7, 7).stroke({ width: 3.5, color: COLORS.text, cap: "round" }));
   const groups = [null, ...GROUPS].map((id) => ({
     id, share: id === null ? 62 : 54 + groupName(id).length * 8,
     chip: createChip(id === null ? "All" : groupName(id), id === null ? COLORS.lamp : groupColor(id), () => filter(() => { group = id; }), id === null ? undefined : groupIcon(id)),
@@ -368,14 +414,14 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     if (sheet !== before) { audio.play("cardFlip"); }
   }
   /** Fewer page buttons where there isn't the room for all. */
-  const shownMarks = () => pageMarks(sheet, pages, area < (isPhone() ? 560 : 760) ? 5 : PAGE_MARKS);
+  const shownMarks = () => (editing && !isPhone() ? [sheet] : pageMarks(sheet, pages, area < (isPhone() ? 560 : 760) ? 5 : PAGE_MARKS));
   const pager = new Container();
   const previous = createChip("‹", COLORS.lamp, () => goTo(sheet - 1), undefined, "cardFlip"), next = createChip("›", COLORS.lamp, () => goTo(sheet + 1), undefined, "cardFlip");
   const marks = Array.from({ length: PAGE_MARKS }, (_, i) => createChip("", COLORS.lamp, () => goTo(shownMarks()[i]), undefined, "cardFlip"));
   pager.addChild(previous.root, ...marks.map(({ root }) => root), next.root);
   page.addChild(back, ...views.map(({ chip }) => chip.root), ...groups.map(({ chip }) => chip.root), onlyChip.root, title, summary, tally, coin, ...centuries.map(({ chip }) => chip.root),
-    filterChip.root, closeChip.root, pager, empty, everything, grid, stepper, glossary, big, side);
-  root.addChild(dim, page);
+    filterChip.root, closeChip.root, pager, empty, everything, grid, tiles.root, rack, cardsChip.root, energyChip.root, listChip.root, backButton, stepper, glossary, big, side);
+  root.addChild(dim, page, dialog.root);
 
   // on phones a tap on the large card shows it on the whole screen, with all of its text
   const reader = new Container({ visible: false, eventMode: "static", cursor: "pointer" });
@@ -396,50 +442,153 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     placeReader();
   }
 
-  const deck = () => playing ?? draft;
-  const energy = () => (playing ? playingEnergy : profile.energy);
+  /** The deck that's open, or the one used last. */
+  const focus = () => profile.decks.find(({ id }) => id === opened) ?? currentDeck(profile);
+  const deck = () => playing ?? (editing ? draft.cards : focus()?.cards ?? []);
+  const energy = () => (playing ? playingEnergy : editing ? draft.energy : focus()?.energy ?? []);
+  /** The copies that aren't in another deck, while one is being built. */
+  const free = () => freeFor(profile, draft.id);
+  /** All decks as tiles. */
+  const overview = () => mode === "deck" && view === "mine" && !playing && !profile.decks.some(({ id }) => id === opened);
   /** How many of a card are in the deck it goes in. */
   const usedOf = (card: Card) => copiesIn(isEnergy(card) ? energy() : deck(), card.id);
   /** The colors of your deck first, and the plainest of each first. */
-  const energyOrder = (card: Card) => (planetsOf(playing ?? profile.deck).includes(card.planet) ? 0 : 100) + PLANET_IDS.indexOf(card.planet) * 10 - RARITIES.indexOf(card.rarity);
+  const energyOrder = (card: Card) => (planetsOf(deck()).includes(card.planet) ? 0 : 100) + PLANET_IDS.indexOf(card.planet) * 10 - RARITIES.indexOf(card.rarity);
   const sorted = (list: Card[]) => list.sort((a, b) => totalCost(a) - totalCost(b) || a.cost - b.cost || TYPES.indexOf(a.type) - TYPES.indexOf(b.type));
 
-  /** Changes the deck being built, and saves it whenever it can be played. */
+  /** Whether the deck in the editor isn't as it was saved. */
+  function dirty(): boolean {
+    if (!editing) { return false; }
+    const saved = profile.decks.find(({ id }) => id === draft.id), same = (a: string[], b: string[]) => [...a].sort().join() === [...b].sort().join();
+    return saved ? cleanDeckName(draft.name, draft.id) !== saved.name || !same(draft.cards, saved.cards) || !same(draft.energy, saved.energy)
+      : draft.cards.length > 0 || cleanDeckName(draft.name, draft.id) !== cleanDeckName("", draft.id);
+  }
+  function startEdit(from: Deck | null, first: "all" | "energy" = "all") {
+    const id = from?.id ?? freePlace(profile.decks);
+    if (id === null) { return; }
+    draft = from ? { ...from, cards: [...from.cards], energy: [...from.energy] } : { id, name: cleanDeckName("", id), cards: [], energy: [] };
+    goOn(first);
+  }
+  function goOn(first: "all" | "energy" = "all") {
+    editing = true;
+    listing = false;
+    nameField.set(draft.name);
+    list.top();
+    unfilter();
+    open(first);
+  }
+  /** Changes the deck being built. Its energy deck goes along. */
   function edit(next: string[]) {
-    draft = next;
-    dirty = whyNotDeck(draft, profile.cards) !== null;
-    if (!dirty) { profile.deck = [...draft]; actions.save(draft); }
+    draft.cards = next;
+    draft.energy = fitEnergy(draft.energy, next, free());
     refusal.text = "";
     update();
   }
   function editEnergy(next: string[]) {
-    profile.energy = next;
-    actions.saveEnergy(next);
+    draft.energy = next;
     refusal.text = "";
     refresh();
+  }
+  /** Saves the deck in the editor. Returns whether it could be. */
+  function save(): boolean {
+    const reason = whyNotSave(draft.cards, free());
+    if (reason) { refuse(reason); refresh(); return false; }
+    const deck = { ...draft, name: cleanDeckName(draft.name, draft.id), cards: [...draft.cards], energy: [...draft.energy] };
+    if (!actions.save(deck)) { return false; }
+    putDeck(profile, deck);
+    draft.name = deck.name;
+    nameField.set(deck.name);
+    refresh();
+    return true;
+  }
+  /** Leaves the editor, but asks first when something isn't saved. */
+  function guard(go: () => void) {
+    const leave = () => { editing = false; go(); };
+    if (!dirty()) { return leave(); }
+    nameField.leave();
+    dialog.ask({
+      title: "Leave without saving?", text: `Your changes to “${cleanDeckName(draft.name, draft.id)}” aren't saved yet.`,
+      answers: [
+        { text: "Save & Leave", kind: "primary", press: () => { if (save()) { leave(); } } },
+        { text: "Leave Without Saving", press: leave },
+        { text: "Cancel", press: () => {} },
+      ],
+    });
+  }
+  /** From the editor to the deck, and from there to all decks. */
+  function goBack() {
+    if (editing) { return guard(() => { opened = profile.decks.some(({ id }) => id === draft.id) ? draft.id : null; open("mine"); }); }
+    opened = null;
+    open("mine");
+  }
+  function pickView(id: View) {
+    if (editing) { return id === "mine" ? goBack() : guard(() => open(id)); }
+    if (id === "mine") { opened = null; }
+    open(id);
+  }
+  function rename(deck: Deck) {
+    naming = deck.name;
+    dialog.ask({ title: "Rename this deck", text: "", field: true, answers: [{ text: "Save name", kind: "primary", press: renamed }, { text: "Cancel", press: () => { naming = null; } }] });
+    nameField.set(deck.name);
+    placeField(false);
+    nameField.focus();
+  }
+  function renamed() {
+    const deck = focus(), name = cleanDeckName(naming, deck.id);
+    naming = null;
+    dialog.close();
+    if (name !== deck.name && actions.save({ ...deck, name })) { putDeck(profile, { ...deck, name }); }
+    refresh();
+  }
+  function remove(deck: Deck) {
+    dialog.ask({
+      title: `Delete “${deck.name}”?`, text: "Its cards stay in your collection, and other decks can have them.",
+      answers: [{ text: "Keep it", kind: "primary", press: () => {} }, { text: "Delete this deck", press: () => {
+        if (!actions.remove(deck.id)) { return; }
+        profile.decks = profile.decks.filter(({ id }) => id !== deck.id);
+        goBack();
+      } }],
+    });
   }
   function refuse(reason: string) { refusal.text = reason; audio.play("error"); }
   function change(by: 1 | -1) {
     if (isEnergy(selected.card)) {
-      const next = changeEnergy(profile.energy, selected.card.id, by, profile.deck, profile.cards);
-      if (typeof next === "string") { refuse(next); } else { editEnergy(next); }
+      const next = changeEnergy(draft.energy, selected.card.id, by, draft.cards, free());
+      if (typeof next === "string") { refuse(by > 0 && elsewhere(selected.card) && copiesIn(draft.energy, selected.card.id) >= (free()[selected.card.id] ?? 0) ? `The other copies are in ${elsewhere(selected.card)}` : next); } else { editEnergy(next); }
       return;
     }
     if (by > 0) {
-      const reason = whyNotAdd(draft, selected.card.id, profile.cards);
+      const { card } = selected, left = free(), reason = whyNotAdd(draft.cards, card.id, left);
+      // it's theirs, but not free
+      if (reason && elsewhere(card) && copiesIn(draft.cards, card.id) >= left[card.id]) { return refuse(`${left[card.id] ? "The other copies are" : "It's"} in ${elsewhere(card)}`); }
       if (reason) { return refuse(reason); }
-      edit([...draft, selected.card.id]);
+      edit([...draft.cards, card.id]);
     } else {
-      const i = draft.lastIndexOf(selected.card.id);
-      if (i !== -1) { edit(draft.filter((_, n) => n !== i)); }
+      const i = draft.cards.lastIndexOf(selected.card.id);
+      if (i !== -1) { edit(draft.cards.filter((_, n) => n !== i)); }
     }
+  }
+  /** The decks that have copies of a card, without the one being built: "Deck 2 and Fire rush", or "". */
+  function elsewhere(card: Card): string {
+    return profile.decks.filter((deck) => !(editing && deck.id === draft.id) && takes(deck, card.id) > 0).map(({ name }) => name).join(" and ");
+  }
+  /** Where your copies of a card are. */
+  function whereabouts(card: Card): string {
+    if (mode !== "deck" || playing) { return ""; }
+    if (isLent(card)) { return `${term("Copies:")} the café lends you as many as you need.`; }
+    const own = profile.cards[card.id] ?? 0;
+    if (!own) { return `${term("Copies:")} you don't have this card yet.`; }
+    const others = profile.decks.filter((deck) => !(editing && deck.id === draft.id) && takes(deck, card.id) > 0).map((deck) => `${takes(deck, card.id)} in ${deck.name}`);
+    const left = sellable({ cards: profile.cards, decks: editing ? [...profile.decks.filter(({ id }) => id !== draft.id), draft] : profile.decks }, card.id);
+    return `${term(`You own ${own}:`)} ${[...(editing ? [`${usedOf(card)} in this deck`] : []), ...others, `${left} left`].join(", ")}.`;
   }
 
   function open(next: View) {
     view = next;
     filtering = reader.visible = false;
     sheet = 0;
-    held = only = false;
+    held = false;
+    only = editing && next === "all";
     sure = "";
     if (!groupsHere().includes(group)) { group = null; }
     fill();
@@ -449,7 +598,7 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     only = false;
     typed = "";
     sheet = 0;
-    field.clear();
+    field.set("");
   }
   /** The planets and the rest to choose from. The deck has a view of its own for energy cards. */
   const groupsHere = (): (Group | null)[] => [null, ...GROUPS.filter((id) => (id !== "energy" || mode !== "deck") && (id !== "cafe" || view !== "energy"))];
@@ -459,7 +608,7 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
 
   /** What's in the open view, in order: the cards themselves, at a counter those in stock or each of your copies. */
   function find(): Item[] {
-    if (view === "words") { return []; }
+    if (view === "words" || overview()) { return []; }
     if (view === "shop") {
       return Object.keys(stock).map((key) => ({ key, card: CARDS[readWare(key).card], copy: readWare(key).copy })).filter(({ card }) => inFilter(card))
         .sort((a, b) => buyPrice(b.card.id, b.copy) - buyPrice(a.card.id, a.copy) || (a.key < b.key ? -1 : 1));
@@ -520,13 +669,14 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     const filtered = group !== null || century !== null || only || typed.trim() !== "";
     empty.visible = list.length === 0 && view !== "words";
     everything.visible = empty.visible && filtered;
-    empty.text = filtered && !(view === "mine" && deck().length === 0) ? "No cards here match" : view === "mine" || view === "energy" ? (profile.starter ? "An empty deck. Add cards from “All cards”" : "Your free starter deck is waiting at the cashier")
+    if (overview()) { empty.visible = !profile.starter; everything.visible = false; }
+    empty.text = filtered && !(view === "mine" && deck().length === 0) ? "No cards here match" : view === "mine" || view === "energy" ? (profile.starter ? "An empty deck. Edit it to put cards in" : "Your free starter deck is waiting at the cashier")
       : view === "shop" ? "No single cards right now. The cashier sells what players sell him" : view === "new" ? "All your cards have a grade" : view === "graded" ? "None of your cards have a grade yet" : "You have no cards yet";
-    for (const { id, chip } of views) { chip.set(id === view); }
+    for (const { id, chip } of views) { chip.set(id === (editing ? "mine" : view), true, id === "mine" && playing ? "This deck" : VIEW_NAMES[id]); }
     for (const { id, chip } of groups) { chip.set(id === group); }
     for (const { id, chip } of centuries) { chip.set((id?.id ?? null) === century); }
     onlyChip.set(only, true, ONLY[view] ?? "");
-    if (view === "words") { words[0].show(); } else { read(list.find(({ key }) => key === selected?.key) ?? list[Math.max(0, Math.min(before, list.length - 1))] ?? null); }
+    if (view === "words") { words[0].show(); } else { read(list.find(({ key }) => key === selected?.key) ?? (editing && selected && usedOf(selected.card) ? selected : null) ?? list[Math.max(0, Math.min(before, list.length - 1))] ?? null); }
     refresh();
     layout(size.width, size.height, pixels);
   }
@@ -536,20 +686,25 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     const all = deck();
     const names = planetsOf(all).map((id) => PLANETS[id].name).join(" + ");
     const own = Object.values(profile.copies).flat();
+    // what the deck in the editor can have of each
+    const left = editing ? free() : null;
     summary.style.fill = COLORS.muted;
     title.style.fill = group ? groupColor(group) : view === "mine" || view === "new" ? COLORS.teal : COLORS.lamp;
-    if (view === "mine") {
+    if (overview()) {
+      title.text = "Your Decks";
+      summary.text = profile.starter ? `${profile.decks.length} of ${MAX_DECKS}. A copy of a card can be in one deck at a time` : "";
+    } else if (view === "mine") {
       const total = (type: string) => all.filter((id) => CARDS[id].type === type).length;
-      title.text = !all.length ? "Your deck" : names || "Café";
+      title.text = playing ? names || "Café" : focus().name;
       title.style.fill = COLORS.teal;
-      summary.text = all.length === 0 ? "" : [plural(total("monster"), "monster"), plural(total("trick"), "Trick"), `${total("gear")} Gear`, ...(pile !== null ? [`${pile} left to draw`] : [])].join(", ");
+      summary.text = all.length === 0 ? "" : [...(playing ? [] : [names || "Café"]), plural(total("monster"), "monster"), plural(total("trick"), "Trick"), `${total("gear")} Gear`, ...(pile !== null ? [`${pile} left to draw`] : [])].join(", ");
     } else if (view === "words") {
       title.text = "Keywords and triggers";
       summary.text = "X is the number on the card";
     } else if (view === "energy") {
       title.text = "2 flip each turn";
-      const counts = planetsOf(playing ?? profile.deck).map((planet) => `${energy().filter((id) => CARDS[id].planet === planet).length} ${PLANETS[planet].name}`);
-      summary.text = counts.length ? counts.join(" + ") : "It comes with your first deck";
+      const counts = planetsOf(all).map((planet) => `${energy().filter((id) => CARDS[id].planet === planet).length} ${PLANETS[planet].name}`);
+      summary.text = counts.length ? `${counts.join(" + ")}${playing ? "" : ` in ${focus()?.name}`}` : "It comes with your first deck";
     } else if (view === "all") {
       const here = Object.values(CARDS).filter((card) => !isEnergy(card) && inGroup(card));
       title.text = group ? groupName(group) : "All cards";
@@ -557,28 +712,30 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     } else {
       title.text = group ? groupName(group) : view === "shop" ? "Sold by players" : "Your cards";
       const extra = Object.keys(profile.cards).reduce((sum, id) => sum + spares(profile, id).length, 0);
-      summary.text = view === "shop" ? plural(Object.values(stock).reduce((sum, count) => sum + count, 0), "card") : view === "own" ? `${plural(extra, "spare")} your deck never needs`
+      summary.text = view === "shop" ? plural(Object.values(stock).reduce((sum, count) => sum + count, 0), "card") : view === "own" ? `${plural(extra, "spare")} your decks don't need`
         : view === "new" ? `${own.filter(({ graded }) => !graded).length} without a grade` : `${own.filter(({ graded }) => graded).length} with a grade`;
     }
     coin.visible = mode !== "deck";
-    tally.text = mode !== "deck" ? String(profile.coins) : view === "words" || view === "energy" || !profile.starter ? "" : playing ? plural(all.length, "card")
-      : all.length < DECK_MIN ? `Your deck needs ${DECK_MIN - all.length} more` : `${all.length} in your deck, up to ${DECK_MAX}`;
+    tally.text = mode !== "deck" ? String(profile.coins) : view !== "mine" || overview() ? "" : playing ? plural(all.length, "card")
+      : `${all.length < DECK_MIN ? `Needs ${DECK_MIN - all.length} more, ` : ""}${all.length} / ${DECK_MAX}`;
     tally.style.fill = mode !== "deck" ? COLORS.lamp : !playing && all.length < DECK_MIN ? COLORS.danger : COLORS.teal;
     for (const { item: { key, card, copy }, count, badge, sprite } of cards) {
       const own = profile.cards[card.id] ?? 0, used = usedOf(card), missing = mode === "deck" && view !== "mine" && !own && !isLent(card);
+      // of the copies you own: those in this deck and those no deck has
+      const spare = left && !isLent(card) ? (left[card.id] ?? 0) - used : 0, taken = !!left && !isLent(card) && own > 0 && !left[card.id];
       const fee = GRADING_FEE[card.rarity], poor = (view === "shop" && buyPrice(card.id, copy) > profile.coins) || (view === "new" && fee > profile.coins);
       count.text = view === "shop" ? `${(stock[key] ?? 0) > 1 ? `${stock[key]} × ` : ""}${buyPrice(card.id, copy)} coins` : view === "own" ? (sellable(profile, card.id) ? `+${sellPrice(card.id, copy)}` : "In deck")
-        : view === "new" ? `${fee} coins` : view === "graded" ? gradeName(copy.grade) : missing ? "Not yet" : isLent(card) || (playing && (isEnergy(card) || view === "mine")) ? `×${used}` : editable ? `${used} of ${own}` : `×${own}`;
-      const width = Math.max(76, count.width + 36), dull = missing || poor || (view === "own" && !sellable(profile, card.id));
+        : view === "new" ? `${fee} coins` : view === "graded" ? gradeName(copy.grade) : missing ? "Not yet" : isLent(card) || ((!editing && (isEnergy(card) || view === "mine"))) ? `×${used}` : taken ? "Other deck" : editing ? (used ? `${used} in, ${spare} left` : `${spare} left`) : `×${own}`;
+      const width = Math.max(76, count.width + 36), dull = missing || poor || taken || (editing && !isLent(card) && !used && !spare) || (view === "own" && !sellable(profile, card.id));
       badge.clear().roundRect(-width / 2, -23, width, 46, 23).fill(COLORS.panel).stroke({ width: 4, color: dull ? COLORS.line : mode === "deck" && used ? COLORS.teal : COLORS.lamp });
       count.style.fill = dull ? COLORS.muted : COLORS.text;
-      sprite.tint = missing ? 0x6a6078 : 0xffffff;
+      sprite.tint = missing ? 0x6a6078 : taken ? 0x9a90a8 : 0xffffff;
     }
 
     const active = editable && profile.starter && view !== "words";
     const { card, copy } = selected ?? { card: null, copy: null };
     const owned = card ? profile.cards[card.id] ?? 0 : 0;
-    const building = active && !!card && mode === "deck";
+    const building = editing && !!card;
     less.visible = more.visible = amount.visible = building && isPhone();
     stepper.visible = building && !isPhone() && (owned > 0 || isLent(card));
     buy.visible = active && !!copy && view === "shop";
@@ -587,11 +744,11 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     const extra = sell.visible ? spares(profile, card.id) : [];
     sellSpares.visible = extra.length > 1;
     if (building) {
-      const used = usedOf(card), lent = isLent(card);
-      amount.text = lent ? `${used} in deck\nThe café lends it` : owned ? `${used} in deck\nof ${owned} owned` : "Not found yet";
-      inDeck.text = lent ? String(used) : `${used} of ${owned}`;
+      const used = usedOf(card), lent = isLent(card), spare = (left[card.id] ?? 0) - used;
+      amount.text = lent ? `${used} in deck\nThe café lends it` : owned ? `${used} in, ${spare} left\nof ${owned} owned` : "Not found yet";
+      inDeck.text = lent ? String(used) : `${used} in\n${spare} left`;
       for (const button of [less, takeOne]) { button.set("−", used > 0); }
-      for (const button of [more, addOne]) { button.set("+", lent || used < owned); }
+      for (const button of [more, addOne]) { button.set("+", lent || spare > 0); }
     }
     if (buy.visible) {
       const price = buyPrice(card.id, copy), short = price - profile.coins;
@@ -599,7 +756,7 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     }
     if (sell.visible) {
       const free = sellable(profile, card.id) > 0, pays = sellPrice(card.id, copy);
-      sell.set(!free ? "Your deck needs it" : sure === selected.key ? `Really sell for ${pays}?` : `Sell for ${pays} coins`, free);
+      sell.set(!free ? "Your decks need it" : sure === selected.key ? `Really sell for ${pays}?` : `Sell for ${pays} coins`, free);
       const all = extra.reduce((sum, other) => sum + sellPrice(card.id, other), 0);
       sellSpares.set(sure === "spares" ? `Sell the ${extra.length} most worn?` : `Sell ${extra.length} spares for ${all} coins`);
     }
@@ -615,11 +772,36 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
         pays.style.fill = coins > sellPrice(card.id, copy) + GRADING_FEE[card.rarity] ? COLORS.lamp : COLORS.muted;
       }
     }
-    auto.visible = active && (view === "mine" || view === "energy");
-    auto.set(sure === "auto" ? "Replace this deck?" : "Build it for me");
-    clear.visible = active && view === "mine" && draft.length > 0;
-    clear.set(sure === "clear" ? "Really?" : "Clear");
+    const atDeck = active && mode === "deck" && !editing && focus() !== null && !overview();
+    editButton.visible = atDeck && view !== "all";
+    editButton.set(view === "energy" ? "Change it in the editor" : "Edit deck");
+    renameButton.visible = deleteButton.visible = atDeck && view === "mine";
+    if (editing) { refreshRack(left); }
+    if (selected) { about = [mode === "grade" && selected.copy ? gradingHelp(selected) : explainText(selected.card), whereabouts(selected.card)].filter(Boolean).reverse().join("\n"); }
     arrange();
+  }
+
+  /** The deck being built, next to the collection. `left` is what it can have of each card. */
+  function refreshRack(left: Record<string, number>) {
+    const { cards, energy } = draft, short = DECK_MIN - cards.length, changed = dirty(), energetic = view === "energy";
+    standing.text = `${cards.length} / ${DECK_MAX}`;
+    standing.style.fill = short > 0 ? COLORS.danger : COLORS.teal;
+    standingNote.text = short > 0 ? `Needs ${short} more to play` : cards.length < DECK_MAX ? `Ready, with room for ${DECK_MAX - cards.length}` : "Ready and full";
+    standingNote.style.fill = short > 0 ? COLORS.danger : COLORS.muted;
+    cardsChip.set(!energetic && !(isPhone() && listing), true, "Cards");
+    energyChip.set(energetic && !(isPhone() && listing), true, "Energy");
+    listChip.set(listing, true, `Deck ${cards.length}/${DECK_MAX}`);
+    const note = (card: Card) => { const others = elsewhere(card); return !isLent(card) && copiesIn(energetic ? energy : cards, card.id) > (left[card.id] ?? 0) ? "Not free anymore" : others ? `Also in ${others}` : ""; };
+    const kinds = sorted([...new Set(energetic ? energy : cards)].map((id) => CARDS[id]));
+    if (energetic) { kinds.sort((a, b) => energyOrder(a) - energyOrder(b)); }
+    const lines: Line[] = kinds.map((card) => {
+      const used = copiesIn(energetic ? energy : cards, card.id);
+      return { card, used, more: isLent(card) || used < Math.min(energetic ? Infinity : COPIES, left[card.id] ?? 0), note: note(card) };
+    });
+    list.show(lines, selected?.key ?? "", energetic ? "It comes with the first cards of a planet" : "Point at a card and press + to put it in, or let the café build a deck for you");
+    auto.set(sure === "auto" ? "Replace this deck?" : "Build it for me", !energetic || cards.length > 0);
+    clear.set(sure === "clear" ? "Really?" : "Clear", !energetic && cards.length > 0);
+    saveButton.set(changed ? "Save deck" : profile.decks.some(({ id }) => id === draft.id) ? "Saved" : "Save deck", changed);
   }
 
   /** What to know before paying for a grade: it's all about how the card looks. */
@@ -631,16 +813,15 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
   function read(item: Item | null) {
     if (selected?.key !== item?.key) { refusal.text = ""; sure = ""; }
     selected = item;
-    big.visible = facts.visible = meaning.visible = !!item && !(isPhone() && (view === "words" || filtering));
+    big.visible = facts.visible = meaning.visible = !!item && !overview() && !(isPhone() && (view === "words" || filtering));
     if (item) {
       const { card, copy } = item;
       big.show(card.id, copy);
       const rarity = card.rarity === "super" ? "Super rare" : card.rarity[0].toUpperCase() + card.rarity.slice(1);
       facts.text = `${rarity}, ${mode === "deck" || !copy ? CENTURIES.find((c) => c.id === card.century).name : copy.graded ? `Grade ${copy.grade}, ${gradeName(copy.grade)}` : "No grade yet"}`;
-      about = mode === "grade" && copy ? gradingHelp(item) : explainText(card);
-      if (reader.visible) { placeReader(); }
     }
     refresh();
+    if (item && reader.visible) { placeReader(); }
   }
 
   const shape = (): Shape => shapeOf(size.width, size.height, pixels);
@@ -666,15 +847,16 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     const unit = flat ? Math.max(0.62, Math.min(1, uncovered / 521)) : Math.max(0.64, Math.min(1, (size.width * pixels) / 500));
     const width = (size.width * pixels) / unit - 8, height = uncovered / unit - 8;
     const bar = 50, detail = flat ? { width: 290, height: height - 86 } : { width: width - 28, height: 270 };
-    const across = flat && view !== "words" ? width - 42 - detail.width : width - 28;
-    const top = (flat || view === "words" ? 12 + bar : 12 + bar + 8 + bar) + 8;
-    let foot = height - 14 - bar - (flat || view === "words" ? 0 : detail.height + 10);
+    const whole = view === "words" || overview();
+    const across = flat && !whole ? width - 42 - detail.width : width - 28;
+    const top = (flat || whole ? 12 + bar : 12 + bar + 8 + bar) + 8;
+    let foot = height - 14 - bar - (flat || whole ? 0 : detail.height + 10);
     // as many rows as there's room for at a good size, and at least two
     const room = foot - 14 - (top + 44), gap = 12, between = 22, tags = 30;
     const rows = Math.max(room > 230 ? 2 : 1, Math.floor((room + between) / ((PHONE_CARD / CARD_WIDTH) * (CARD_HEIGHT + tags) + between)));
     const tallest = (room - (rows - 1) * between) / (rows * CARD_HEIGHT + (rows - 1) * tags);
     const columns = Math.max(3, Math.round((across + gap) / (Math.min(PHONE_CARD, tallest * CARD_WIDTH) + gap)));
-    if (!flat && view !== "words") {
+    if (!flat && !whole) {
       // what the rows leave free goes to the card below
       const scale = Math.min(0.5, tallest, (across - (columns - 1) * gap) / columns / CARD_WIDTH);
       const free = room - rows * CARD_HEIGHT * scale - (rows - 1) * (tags * scale + between);
@@ -684,7 +866,7 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     return { flat, unit, covered, width, height, bar, detail, across, top, foot, columns, rows, gap };
   }
   const perPage = () => {
-    if (!isPhone()) { return PER_PAGE; }
+    if (!isPhone()) { return editing ? PER_PAGE_EDITING : PER_PAGE; }
     const { columns, rows } = phonePlan();
     return columns * rows;
   };
@@ -694,37 +876,39 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     const phone = isPhone();
     big.scale.set(bigScale * (selected?.copy?.graded ? 0.92 : 1)); // its case takes some room
     const tallyWidth = tally.width + (coin.visible ? 30 : 0);
-    title.position.set(edge, headingY);
+    const indent = backButton.visible && !phone && !editing ? 102 : 0;
+    title.visible = tally.visible = !(editing && (!phone || listing));
+    title.position.set(edge + indent, headingY);
     summary.y = headingY + 6;
     // both get smaller together where there's no room for them, and on phones only the title stays
     const fitHeading = () => {
       title.scale.set(1);
       summary.scale.set(1);
-      const fits = Math.min(1, (area - tallyWidth - 38) / (title.width + (summary.visible ? summary.width : 0)));
+      const fits = Math.min(1, (area - indent - tallyWidth - 38) / (title.width + (summary.visible ? summary.width : 0)));
       title.scale.set(fits);
       summary.scale.set(fits);
       return fits;
     };
-    summary.visible = true;
+    summary.visible = title.visible;
     if (fitHeading() < 0.85 && phone) { summary.visible = false; fitHeading(); }
-    summary.x = edge + title.width + 14;
+    summary.x = title.x + title.width + 14;
     tally.position.set(edge + area, headingY + 3);
     coin.position.set(edge + area - tally.width - 16, headingY + 15);
 
     // from the bottom up: the way out, the main button, and what else there is. Phones have a cross at the top instead
-    const counter = mode !== "deck";
-    done.visible = !counter && !phone;
-    leave.visible = counter && !phone;
+    const counter = mode !== "deck" || editButton.visible;
+    done.visible = !counter && !phone && !editing;
+    leave.visible = counter && !phone && !editing;
     done.y = sideHeight - 58;
     leave.y = sideHeight - 44;
-    let y = phone ? sideHeight + 14 : counter ? leave.y : done.y;
-    for (const button of [buy, sell, grade]) { button.y = y - 72; }
-    if (buy.visible || sell.visible || grade.visible) { y -= 72; }
+    let y = phone || editing ? sideHeight + 14 : counter ? leave.y : done.y;
+    for (const button of [buy, sell, grade, editButton]) { button.y = y - 72; }
+    if (buy.visible || sell.visible || grade.visible || editButton.visible) { y -= 72; }
     sellSpares.y = y - 54;
     if (sellSpares.visible) { y -= 54; }
-    auto.y = clear.y = y - 58;
-    clear.x = SIDE - 96;
-    if (auto.visible) { y -= 58; }
+    renameButton.y = deleteButton.y = y - 54;
+    deleteButton.x = (SIDE + 12) / 2;
+    if (renameButton.visible) { y -= 54; }
     less.y = more.y = y - 64;
     more.x = SIDE - 64;
     amount.position.set(SIDE / 2, y - 37);
@@ -768,19 +952,19 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
 
   /** The buttons that turn pages, `width` wide in all at most. Returns how wide they are. */
   function placePager(right: number, y: number, width: number, height: number): number {
-    const shown = shownMarks(), step = Math.min(height + (isPhone() ? 22 : 6), (width + 6) / (shown.length + 2)), mark = step - 6;
-    const total = step * (shown.length + 2) - 6;
+    const shown = shownMarks(), short = shown.length === 1 && pages > 1, step = Math.min(height + (isPhone() ? 22 : 6), (width + 6) / (shown.length + 2)), mark = step - 6, wider = short ? 22 : 0;
+    const total = step * (shown.length + 2) - 6 + wider;
     pager.position.set(right - (isPhone() ? (width + total) / 2 : total), y);
     previous.set(false, sheet > 0);
     previous.place(0, 0, mark, height);
     marks.forEach((chip, i) => {
       chip.root.visible = i < shown.length;
       if (!chip.root.visible) { return; }
-      chip.set(shown[i] === sheet, shown[i] !== null, shown[i] === null ? "…" : String(shown[i] + 1));
-      chip.place(step * (i + 1), 0, mark, height);
+      chip.set(shown[i] === sheet, shown[i] !== null, shown[i] === null ? "…" : short ? `${sheet + 1} / ${pages}` : String(shown[i] + 1));
+      chip.place(step * (i + 1), 0, mark + wider, height);
     });
     next.set(false, sheet < pages - 1);
-    next.place(step * (shown.length + 1), 0, mark, height);
+    next.place(step * (shown.length + 1) + wider, 0, mark, height);
     return total;
   }
 
@@ -845,26 +1029,34 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
   function layout(w: number, h: number, scale: number) {
     const turned = shapeOf(w, h, scale) !== shape();
     // a phone's keyboard takes half of the window: stay as it was until it's gone
-    if (root.visible && field.writes() && isPhone() && Math.abs(w * scale - size.width * pixels) < 2) { waiting = { width: w, height: h }; pixels = scale; return; }
+    if (root.visible && (field.writes() || nameField.writes()) && isPhone() && Math.abs(w * scale - size.width * pixels) < 2) { waiting = { width: w, height: h }; pixels = scale; return; }
     waiting = null;
     size = { width: w, height: h };
     pixels = scale;
     if (!root.visible) { return; }
     if (turned) { filtering = reader.visible = false; }
     if (turned || filled !== perPage()) { return fill(); } // another number of cards per page
+    dialog.layout(w, h, touchZoom(w, h, scale));
     dim.clear().rect(0, 0, w, h).fill({ color: COLORS.space, alpha: 0.78 });
-    const phone = isPhone(), glossaryOpen = view === "words";
+    const phone = isPhone(), all = overview(), glossaryOpen = view === "words", inList = editing && phone && listing;
     const here = VIEWS[mode].map((id: View) => views.find((other) => other.id === id));
-    for (const { chip, id } of views) { chip.root.visible = here.some((other) => other.id === id); }
-    const sheetOpen = !glossaryOpen && (!phone || filtering);
+    for (const { chip, id } of views) { chip.root.visible = here.some((other) => other.id === id) && !(editing && phone); }
+    const sheetOpen = !glossaryOpen && !all && !inList && (!phone || filtering);
     for (const { chip, id } of groups) { chip.root.visible = sheetOpen && groupsHere().includes(id); }
     for (const { chip } of centuries) { chip.root.visible = sheetOpen; }
     onlyChip.root.visible = sheetOpen && ONLY[view] !== undefined;
-    filterChip.root.visible = phone && !glossaryOpen;
+    filterChip.root.visible = phone && !glossaryOpen && !all && !inList;
     closeChip.root.visible = phone;
-    pager.visible = pages > 1 && (!glossaryOpen || phone);
-    side.visible = !phone || !(glossaryOpen || filtering);
-    big.visible = !!selected && side.visible;
+    pager.visible = pages > 1 && !all && !inList && (!glossaryOpen || phone);
+    side.visible = !phone || !(glossaryOpen || filtering || all);
+    grid.visible = !inList;
+    if (inList) { empty.visible = everything.visible = false; }
+    tiles.root.visible = all && profile.starter;
+    backButton.visible = mode === "deck" && !playing && view === "mine" && !all || (editing && !phone);
+    rack.visible = editing && (!phone || listing);
+    cardsChip.root.visible = energyChip.root.visible = editing;
+    listChip.root.visible = editing && phone;
+    big.visible = !!selected && side.visible && !all;
     if (phone) { layoutPhone(here); } else { layoutWide(w, h, here); }
     arrange();
     if (reader.visible) { placeReader(); }
@@ -874,12 +1066,15 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
 
   function layoutWide(w: number, h: number, here: typeof views) {
     const fit = Math.min(1, h / 700);
-    const width = Math.min(w / fit - 24, 1300), height = Math.min(h / fit - 24, 860);
+    const width = Math.min(w / fit - 24, 1300), height = Math.min(h / fit - 24, 860), all = overview();
     page.scale.set(fit);
     page.position.set((w - width * fit) / 2, (h - height * fit) / 2);
     frame(back.clear(), 0, 0, width, height, 24, { alpha: 0.98 });
     edge = 24;
-    area = width - SIDE - edge * 3;
+    area = all ? width - edge * 2 : editing ? width - SIDE - LIST - edge * 4 : width - SIDE - edge * 3;
+    backButton.resize(104);
+    backButton.scale.set(editing ? 1 : 0.85); // it's in a line of text there
+    if (editing) { return layoutEditor(width, height, here); }
     const glossaryOpen = view === "words";
 
     // what to look at, and the search field
@@ -917,6 +1112,9 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
       }
     }
 
+    backButton.position.set(edge, headingY - 3);
+    if (all) { tiles.show(profile, edge, top + 6, area, height - edge - 72 - top - 6, 3); }
+
     // the large card, and what's about it below
     bigScale = BIG;
     big.position.set(width - edge - SIDE / 2, 20 + (CARD_HEIGHT * BIG) / 2);
@@ -924,6 +1122,43 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     side.scale.set(1);
     side.position.set(width - edge - SIDE, 32 + CARD_HEIGHT * BIG);
     sideHeight = height - edge - side.y;
+  }
+
+  /** The collection on the left, the deck on the right, and the card you point at between them. */
+  function layoutEditor(width: number, height: number, here: typeof views) {
+    placeRow(here.map(({ chip, id }) => ({ chip, share: viewShare(id) })), edge, 20, area, 46, 8, true);
+    placeRow(groups.filter(({ id }) => groupsHere().includes(id)), edge, 76, area, 36, 6);
+    const switched = onlyChip.root.visible ? 138 : 0;
+    searchBox = { x: edge, y: 122, width: area - switched, height: 40 };
+    onlyChip.place(edge + area - 126, 122, 126, 40);
+    const foot = height - edge - 38, pagerWidth = pager.visible ? placePager(edge + area, foot, area, 38) + 12 : 0;
+    placeRow(centuries.map(({ id, chip }) => ({ chip, share: id === null ? 150 : 74 })), edge, foot, area - pagerWidth, 38, 5, true);
+    placeGrid(pages > 1 ? PER_PAGE_EDITING : cards.length, 178, foot - 28, 20, 0.5, 0.42);
+
+    const middle = edge * 2 + area, right = width - edge - LIST;
+    bigScale = BIG;
+    big.position.set(middle + SIDE / 2, 20 + (CARD_HEIGHT * BIG) / 2);
+    factsAt = { x: 0, y: 0, below: 0 };
+    side.scale.set(1);
+    side.position.set(middle, 32 + CARD_HEIGHT * BIG);
+    sideHeight = height - edge - side.y;
+
+    rack.position.set(right, 0);
+    rackBack.clear().roundRect(-12, 10, LIST + 24, height - 20, 16).fill({ color: COLORS.space, alpha: 0.55 }).stroke({ width: 1.5, color: COLORS.line, alpha: 0.7 });
+    nameBox = { x: right, y: 22, width: LIST, height: 44 };
+    standing.position.set(2, 74);
+    standingNote.position.set(96, 79);
+    placeRow([{ chip: cardsChip, share: 1 }, { chip: energyChip, share: 1 }], right, 108, LIST, 34);
+    const end = height - 22;
+    backButton.resize(LIST);
+    backButton.position.set(right, end - 40);
+    saveButton.resize(LIST);
+    saveButton.position.set(0, end - 104);
+    auto.resize(LIST - 96);
+    auto.position.set(0, end - 156);
+    clear.resize(88);
+    clear.position.set(LIST - 88, end - 156);
+    list.place(0, 152, LIST, end - 168 - 152, 34);
   }
 
   function layoutPhone(here: typeof views) {
@@ -938,13 +1173,34 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     // one line sideways, two upright: what to look at with the way out, and the search field with the filters
     closeChip.place(right - bar, 12, bar, bar);
     const viewsWidth = flat ? Math.min(410, (width - 100) * 0.5) : right - bar - 8 - edge;
-    placeRow(here.map(({ chip, id }) => ({ chip, share: 24 + VIEW_NAMES[id].length * 8 })), edge, 12, viewsWidth, bar, 8, true);
-    const line = flat ? 12 : 12 + bar + 8, end = flat ? right - bar - 8 : right, start = flat ? edge + viewsWidth + 8 : edge;
+    if (editing) { placeRow([{ chip: cardsChip, share: 60 }, { chip: energyChip, share: 66 }, { chip: listChip, share: 96 }], edge, 12, viewsWidth, bar, 8, true); }
+    else { placeRow(here.map(({ chip, id }) => ({ chip, share: 24 + VIEW_NAMES[id].length * 8 })), edge, 12, viewsWidth, bar, 8, true); }
+    const line = flat ? 12 : 12 + bar + 8, end = flat ? right - bar - 8 : right, from = flat ? edge + viewsWidth + 8 : edge, start = from + (backButton.visible ? 98 : 0);
+    backButton.scale.set(1);
+    backButton.resize(90);
+    backButton.position.set(from, line + 5);
     filterChip.place(end - 100, line, 100, bar);
     filterChip.set(filtering || group !== null || century !== null || only);
     searchBox = { x: start, y: line, width: end - 108 - start, height: bar };
     headingY = top + 2;
 
+    if (overview()) { tiles.show(profile, edge, top + 40, area, height - top - 54, flat ? 3 : 2); placeGrid(0, top + 40, height, gap, 0.5, 0.46); return; }
+    if (editing && listing) {
+      nameBox = { x: from, y: line, width: end - from, height: bar };
+      rack.position.set(edge, 0);
+      rackBack.clear();
+      // sideways everything is on one line, upright the count is above the list
+      standing.position.set(2, top);
+      standingNote.position.set(100, top + 5);
+      const save = Math.min(190, area * 0.36), rest = area - save - 16;
+      saveButton.resize(save);
+      saveButton.position.set(area - save, foot - 2);
+      auto.resize(rest * 0.62);
+      auto.position.set(0, foot + 5);
+      clear.resize(rest * 0.38);
+      clear.position.set(rest * 0.62 + 8, foot + 5);
+      list.place(0, top + 38, area, foot - 14 - top - 38, 50);
+    }
     if (pager.visible) { placePager(edge + area, foot, area, bar); }
     placeGrid(pages > 1 ? columns * rows : cards.length, top + 44, foot - 14, gap, 0.5, 0.46, pages > 1 ? columns : undefined);
     if (view === "words") { placeWords(); return; }
@@ -972,30 +1228,47 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
 
   /** Where the search field goes in the page. */
   let searchBox = { x: 0, y: 0, width: 0, height: 0 };
+  /** And the name of the deck being built. */
+  let nameBox = { x: 0, y: 0, width: 0, height: 0 };
   function placeField(covered: boolean) {
-    field.show(root.visible && !covered && view !== "words" && !reader.visible);
+    const clear = root.visible && !covered && !reader.visible, asking = dialog.isOpen(), inList = editing && isPhone() && listing;
+    field.show(clear && !asking && view !== "words" && !overview() && !inList);
+    nameField.show(clear && (asking ? naming !== null : rack.visible && editing));
     if (!root.visible) { return; }
-    const { x, y } = page.toGlobal(searchBox), far = page.toGlobal({ x: searchBox.x + searchBox.width, y: searchBox.y + searchBox.height });
-    field.place(x, y, far.x - x, far.y - y);
+    const put = (box: typeof searchBox, within: Container, to: { place: typeof field.place }) => {
+      const { x, y } = within.toGlobal(box), far = within.toGlobal({ x: box.x + box.width, y: box.y + box.height });
+      to.place(x, y, far.x - x, far.y - y);
+    };
+    put(searchBox, page, field);
+    if (asking) { const { box, ...at } = dialog.field(); put(at, box, nameField); } else { put(nameBox, page, nameField); }
   }
 
+  /** Closes it at once. What isn't saved yet waits for the next time. */
   function hide() {
     if (!root.visible) { return; }
+    if (dirty()) { parked = draft; actions.say("Your deck isn't saved yet. It's still open in My Collection", COLORS.lamp); }
+    editing = false;
+    naming = null;
+    dialog.close();
     reader.visible = false;
     root.visible = false;
     field.leave();
     field.show(false);
-    if (editable && mode === "deck" && dirty && draft.length) { actions.say(`Your deck has ${draft.length} cards and needs ${DECK_MIN}. You still play with your last one`, COLORS.danger); }
+    nameField.leave();
+    nameField.show(false);
   }
 
   return {
     root,
     isOpen: () => root.visible,
     setProfile(next: OwnProfile) {
-      if (next.account !== profile.account || next.discord !== profile.discord) { dirty = false; }
+      const other = next.account !== profile.account || next.discord !== profile.discord;
+      if (other) { parked = opened = null; }
       profile = next;
-      if (!dirty) { draft = [...profile.deck]; }
-      update();
+      if (other && editing) { editing = false; return open("mine"); }
+      if (editing) { draft.energy = fitEnergy(draft.energy, draft.cards, free()); }
+      // a deck can be gone, or be there now
+      if (root.visible && view === "mine") { fill(); } else { update(); }
     },
     /** What the cashier has. */
     setStock(next: Record<string, number>) {
@@ -1015,14 +1288,22 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
       status.text = "";
       selected = null;
       unfilter();
-      open(first);
+      opened = null;
+      if (mode === "deck" && editable && parked) { draft = parked; parked = null; goOn(); } else { open(first); }
     },
     hide,
+    /** One step back, as with Escape: out of a question, out of the editor, or out of here. */
+    leave() {
+      if (reader.visible) { reader.visible = false; }
+      else if (dialog.isOpen()) { naming = null; dialog.close(); }
+      else if (editing) { goBack(); }
+      else { hide(); }
+    },
     /** One page back or on. */
-    turnPage,
+    turnPage(by: number) { if (!dialog.isOpen()) { turnPage(by); } },
     /** The next planet up or down the row. */
     turnGroup(by: number) {
-      if (view === "words") { return; }
+      if (view === "words" || overview() || dialog.isOpen()) { return; }
       const all = groupsHere();
       filter(() => { group = all[(all.indexOf(group) + by + all.length) % all.length]; });
     },
@@ -1038,6 +1319,7 @@ export function createDeckView(art: CardArt, actions: DeckActions) {
     tick(dt: number, covered: boolean) {
       placeField(covered);
       if (!root.visible) { return; }
+      if (tiles.root.visible) { tiles.tick(); }
       // card pictures are drawn the first time they're needed: one per frame, so opening never stalls
       let drawn = false;
       for (const { item: { card, copy }, sprite, blank } of cards) {

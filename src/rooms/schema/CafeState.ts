@@ -96,11 +96,12 @@ export const SideState = schema({
 }, "SideState");
 export type SideState = SchemaType<typeof SideState>;
 
-export type Phase = "waiting" | "playing" | "resolving" | "finisher" | "over";
+/** `choosing` is while both players sit there and can still switch their deck. */
+export type Phase = "waiting" | "choosing" | "playing" | "resolving" | "finisher" | "over";
 
 export const CafeState = schema({
   phase: t.string<Phase>().default("waiting"),
-  /** Seconds left in the turn, to respond in a showdown, or until a bot sits down. */
+  /** Seconds left in the turn, to respond in a showdown, until a bot sits down, or until the match starts. */
   seconds: t.uint8().default(0),
   round: t.uint8().default(1),
   turn: t.uint8().default(0),

@@ -81,7 +81,7 @@ try {
       problems.push(`player ${i + 1}: never joined a room (does the client call markConnected()?)`);
     });
   }
-  await pages[0].waitForTimeout(3000); // the camera swings over the table
+  await pages[0].waitForTimeout(9000); // 5 seconds to choose a deck, then the camera swings over the table
   for (const page of pages) await page.keyboard.press("Space"); // ends the turn of whoever has it
   await pages[0].waitForTimeout(2000);
   await pages[1].setViewportSize({ width: 1280, height: 720 }); // big enough to judge the look
