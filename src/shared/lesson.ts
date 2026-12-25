@@ -114,7 +114,7 @@ export function lessonHint(match: Match, seat: number): Hint | null {
   if (play?.type === "play") {
     const name = nameOf(side.hand.find(({ id }) => id === play.card));
     return { action: play, text: match.round === 1
-      ? `Hi! First to ${WIN_SCORE} points wins, and you're ahead. A card costs the energy in its top left corner. Drag ${name} onto the table.`
+      ? `Hi! Moons give points, and ${WIN_SCORE} points win. A card costs the energy in its top left corner. Drag ${name} onto the table.`
       : match.round === 2 ? `You get 2 more energy every turn. Now it's enough for ${name}: drag it onto the table.`
       : `You have ${side.energy} energy left. That's enough for ${name}.` };
   }

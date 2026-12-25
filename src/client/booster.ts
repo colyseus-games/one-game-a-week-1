@@ -564,7 +564,7 @@ export function createBooster(art: CardArt, actions: { again(kind: BoosterKind):
     press() {
       if (walkout.isOpen()) { return walkout.press(); }
       if (sealed) {
-        if (ghost < 0) { swipe = { id: -1, dots: [], entry: null }; ghost = 0; }
+        if (ghost < 0) { swipe = { id: -1, dots: [], entry: null }; ghost = 0; moveSwipe(pack.position.x - 260, pack.position.y + 125); }
         return;
       }
       const card = next();

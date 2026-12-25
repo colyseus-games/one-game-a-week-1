@@ -479,7 +479,7 @@ async function main() {
     grading.layout(size.width, size.height, scale);
     trade.layout(size.width, size.height, scale);
     tradeAsk.place(size.width, size.height, scale);
-    showdownPanel.root.position.set(16, 112);
+    showdownPanel.root.position.set(16, size.width < 960 ? 192 : 112); // below the score on phones
     // the log goes between the buttons and the turn, the enemy's cards beside their name
     const zoom = touchZoom(size.width, size.height, scale), narrow = size.width < 960, spot = hud.handSpot(size.width), top = narrow ? spot.y + 70 : size.width < 1160 ? 122 : 74;
     playLog.layout(size.width - 20, top, (narrow ? size.height * 0.56 : size.height * 0.5) - 106 - top, zoom, size.width, size.height);
@@ -813,7 +813,7 @@ async function main() {
     }
     menu.advise(
       near?.kind === "cashier" ? (menu.offer() === "starter" ? "Get my starter deck" : "Shop") : near?.kind === "grader" ? "Grade my cards" : near?.kind === "lesson" ? "Learn to play" : near?.kind === "tactics" ? "Advanced lessons" : near ? (sitter ? `Play ${sitter}` : "Sit here") : "Play",
-      !hasWalked ? (touch ? "Tap where you want to go" : "Walk with WASD, the arrow keys or a click")
+      !hasWalked ? `${guide.fresh() ? "Capture moons with monster cards. First to 8 points wins\n" : ""}${touch ? "Tap where you want to go" : "Walk with WASD, the arrow keys or a click"}`
         : eye ? `${touch ? "Tap" : "Click"} the eye to watch this match`
         : near?.kind === "cashier" ? (menu.offer() === "starter" ? "It's free, and you have coins for two boosters" : "Boosters, and single cards to buy and sell")
         : near?.kind === "grader" ? "Cards that look good are worth more with a grade"
@@ -948,7 +948,8 @@ async function main() {
     syncHand();
     syncLabels();
     const running = state.phase !== "finisher" && state.phase !== "over", local = (x: number, y: number, z: number) => { const at = scene.pointOnScreen(x, y, z); return at && ui.toLocal(at); };
-    enemyHand.root.visible = playLog.root.visible = running;
+    enemyHand.root.visible = running;
+    playLog.root.visible = running && !state.lesson; // the coach is there
     enemyHand.set(state.sides[1 - seat].hand, local(-1.74, 0.15, -1), local(0, 0.3, -1.02));
     playLog.set([...state.plays ?? []], seat, [...state.sides].map((side) => side.name), watching);
     if (!running) { playLog.close(); }
@@ -989,6 +990,7 @@ async function main() {
     if (moves) { return "Drag a glowing monster to a moon"; }
     if (cards) { return "Drag a card onto the table"; }
     if (uses) { return "Click a monster to use its Action"; }
+    if (hand.length > 0 && hand.every(({ card }) => costOf(match, seat, CARDS[card]) > match.sides[seat].energy)) { return "Your cards cost more energy than you have. End your turn"; }
     return "Nothing left to do. End your turn";
   }
 
@@ -1600,6 +1602,7 @@ async function main() {
 
   function drawAim() {
     aim.clear();
+    if (tooltip.covers()) { return; }
     drawShowdown();
     drawCause();
     drawHint();
@@ -1656,7 +1659,8 @@ async function main() {
     const ease = 1 - Math.exp(-14 * dt);
     const visible = handSprites.filter((h) => !pendingCards.has(h.id));
     const cardWidth = CARD_WIDTH * CARD_SCALE;
-    const room = Math.max(200, size.width - 500);
+    // on an upright phone it starts beside the energy, or the cards would be slivers
+    const narrow = size.width < 960, room = narrow ? size.width - 256 : Math.max(200, size.width - 500);
     const gap = Math.min(cardWidth + 8, (room - cardWidth) / Math.max(1, visible.length - 1));
     const hide = lastPhase === "finisher" || lastPhase === "over";
     for (const h of handSprites) {
@@ -1664,7 +1668,7 @@ async function main() {
       h.sprite.visible = i !== -1;
       if (i === -1) { continue; }
       const middle = i - (visible.length - 1) / 2;
-      h.x = size.width / 2 + middle * gap;
+      h.x = (narrow ? 240 + room / 2 : size.width / 2) + middle * gap;
       h.y = size.height - 88 + Math.abs(middle) * 3 + (hide ? 260 : 0);
       h.scale = CARD_SCALE;
       let angle = middle * 0.02;

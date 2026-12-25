@@ -2,6 +2,8 @@
 
 Art and sound this game didn't make itself: what, author, link, license.
 
+The creatures, card pictures, café, table, effects and cover were made for this game by the community and Valeryia, with the scripts in `scripts/`. Three cards were redrawn after pictures sent with the request: Deathskull in Space Wood (wenish), Dose of Insanity (endel) and Deny (M4rkusch). Those pictures aren't in the repo.
+
 All sounds were cut, softened and mixed by `scripts/audio/bake.py`, which says what each file is made of. The chimes, chords, whooshes, steam, pump, robots and spaceship in them are made there.
 
 | What | Author | Link | License |

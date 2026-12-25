@@ -27,16 +27,16 @@ export interface Seating {
 const CALM = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const HOW_TO = [
-  "Drag a monster card onto the table. It can move next turn.",
-  "Drag a ready monster (glowing base) to a moon. End your turn alone there to capture it: +1 point.",
-  "A moon you keep gives +1 at the start of each of your turns.",
-  "Moving onto a moon with enemies starts a showdown. Drag in more monsters to attack together, then pass.",
-  "In a showdown you both can play Showdown Tricks: the ones with a bright bolt in their corner. Tricks with a clock wait for your own turn. When both pass, total Power clashes with total Power and the stronger side stays. Then the turn goes on.",
-  "Cards use keywords, like Drift, and say when they work, like \"On Attack\". Hover a card, or hold your finger on it, to read what that means. All of them are listed in Deck, under Keywords.",
-  "Many monsters and Gear have an Action: click the monster, then pay for it. Once per turn, and it can wait on the chain in a showdown if the card says so.",
-  "At the start of your turn 2 of the 12 cards in your energy deck flip and become planets next to your dock. Each one gives 1 energy every turn, whatever its color: it goes dark when that's spent and glows again on your next turn.",
-  "Colored planets under a card's cost are its Power cost. After the energy is paid, that many of your planets of that color are recycled, dark ones too: they go to the bottom of your energy deck.",
-  "The 8th point must come from a capture.",
+  `The first to ${WIN_SCORE} points wins. Points come from the two moons.`,
+  "Drag a monster card from your hand onto the table. It rests first and can move on your next turn.",
+  "Drag a ready monster (glowing base) onto a moon. End your turn alone there to capture it: +1 point.",
+  `Each moon you still hold gives +1 as your next turn starts, but only up to ${HOLD_CAP}. The last point must come from a capture.`,
+  "Moving onto a moon with enemies starts a showdown. Drag in more monsters to attack together, then pass. When you both pass, total Power clashes with total Power and the stronger side stays.",
+  "In a showdown you both can play Showdown Tricks, the ones with a bright bolt in their corner. Tricks with a clock are for your own turn.",
+  "Cards cost energy, the number in their top left corner. 2 more energy cards flip into planets each turn, and every planet gives 1 energy per turn.",
+  "Colored planets under a card's cost are its Power cost: that many of your planets of that color go back to the bottom of your energy deck.",
+  "Some monsters and Gear have an Action. Click the monster to use it, once per turn.",
+  "Hover a card or monster, or hold a finger on it, to read it and what its keywords mean. Space ends your turn, or passes.",
 ].map((line) => `• ${line}`).join("\n");
 
 export function createHud(tooltip: Tooltip, actions: { endTurn(): void; leave(): void; rematch(): void; browse(): void; sound(): void }) {
@@ -64,7 +64,7 @@ export function createHud(tooltip: Tooltip, actions: { endTurn(): void; leave():
   tooltip.attach(score, () => ({
     title: `First to ${WIN_SCORE} points`,
     text: `Capturing a moon gives 1 point. Each moon you still hold gives 1 more at the start of your turn, but only up to ${HOLD_CAP}: the last point must be a capture.\nAfter round ${LAST_ROUND} the leader wins. Ties go to more Power on the moons, then to the next capture.`,
-  }));
+  }), true);
 
   // --- turn, right side ---
   const turn = new Container();
@@ -101,13 +101,13 @@ export function createHud(tooltip: Tooltip, actions: { endTurn(): void; leave():
   tooltip.attach(energy, () => ({
     title: "Energy",
     text: "Each of your planets gives 1 energy per turn, whatever its color, and 2 more flip from your energy deck each turn. Some cards cost Power too, the colored planets under their cost: that recycles as many of your planets of that color, dark or glowing, and you keep the energy they gave this turn. What you don't spend can pay for Showdown Tricks on their turn.",
-  }));
+  }), true);
   const deck = label("", 15, { fill: COLORS.muted, lineHeight: 20, stroke: { color: COLORS.space, width: 5 } });
   deck.anchor.set(0, 1);
 
   // --- corner buttons ---
   const help = new Button("?", 44, 44, "quiet", () => {});
-  tooltip.attach(help, () => ({ title: "How to play", text: HOW_TO }));
+  tooltip.attach(help, () => ({ title: "How to play", text: HOW_TO, width: 560 }), true);
   const cards = new Button("Deck", 80, 44, "quiet", actions.browse);
   tooltip.attach(cards, () => ({ title: "Your deck", text: "Look through your deck and your collection. The turn's clock keeps running." }));
   const sound = soundButton(44, actions.sound);
@@ -163,7 +163,7 @@ export function createHud(tooltip: Tooltip, actions: { endTurn(): void; leave():
     layout(w: number, h: number) {
       const narrow = w < 960;
       score.scale.set(narrow ? Math.min(1, (w - 24) / 540) : 1);
-      score.position.set((w - 540 * score.scale.x) / 2, narrow ? 66 : 12);
+      score.position.set((w - 540 * score.scale.x) / 2, narrow ? 112 : 12); // on phones below what's said about the enemy
       turn.position.set(w - 204, narrow ? h * 0.56 : h * 0.5);
       energy.position.set(16, h - 108);
       deck.position.set(20, h - 114);
@@ -273,7 +273,7 @@ export function createHud(tooltip: Tooltip, actions: { endTurn(): void; leave():
     /** The main button on screen, and where the coach fits: above it, or under the score. */
     endBounds: () => endTurn.getBounds(),
     /** Between what's said about the enemy and the score, or below the score where that's narrow. */
-    handSpot: (w: number) => (w < 960 ? { x: w * 0.36, y: score.y + 66 * score.scale.y + 78 } : { x: (Math.max(150, theirs.x + theirs.width) + 10 + score.x) / 2 - 8, y: 44 }),
+    handSpot: (w: number) => (w < 960 ? { x: w * 0.52, y: score.y + 66 * score.scale.y + 78 } : { x: (Math.max(150, theirs.x + theirs.width) + 10 + score.x) / 2 - 8, y: 44 }),
     coachSpot: () => [turn.y, score.y + 66 * score.scale.y] as const,
     /** How far from the bottom the chat goes: above the energy, or beside or above the result. */
     chatBottom(h: number) {

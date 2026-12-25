@@ -66,8 +66,8 @@ export function createMenu(tooltip: Tooltip, saved: PlanetId[], actions: MenuAct
   const root = new Container();
   const title = label("Moonhold Café", 46, { fontWeight: "900", dropShadow: { color: COLORS.pink, blur: 14, distance: 0, alpha: 0.9 } });
   title.anchor.set(0.5);
-  const hint = label("", 18, { fontWeight: "600", stroke: { color: COLORS.space, width: 5 } });
-  hint.anchor.set(0.5);
+  const hint = label("", 18, { fontWeight: "600", align: "center", lineHeight: 24, stroke: { color: COLORS.space, width: 5 } });
+  hint.anchor.set(0.5, 1);
   root.addChild(title, hint);
 
   // --- walking around ---
@@ -305,12 +305,12 @@ export function createMenu(tooltip: Tooltip, saved: PlanetId[], actions: MenuAct
     ordering: () => root.visible && picker.visible,
     /** How far from the bottom the chat goes, if it reaches this far from the left: beside what's in the middle, or above it. */
     chatBottom(right: number) {
-      const [half, top] = picker.visible ? [picker.width / 2, picker.height + 36] : waiting.visible ? [230 * zoom, (tallness + 36) * zoom] : [260 * zoom, (drop.visible ? 256 : 200) * zoom];
+      const [half, top] = picker.visible ? [picker.width / 2, picker.height + 36] : waiting.visible ? [230 * zoom, (tallness + 36) * zoom] : [260 * zoom, (drop.visible ? 256 : 216) * zoom];
       return right + 12 > (size.width * zoom) / 2 - half ? top : 24;
     },
     showFloor: () => show(floor),
     /** Where the list of first steps goes: over the buttons at the right, or under the ones at the top on phones. */
-    guideArea: () => ({ width: size.width, right: roomy() ? size.width - 20 : size.width / 2 + 260, bottom: size.height - (drop.visible ? 142 : 86), top: 144, narrow: !roomy() }),
+    guideArea: () => ({ width: size.width, right: roomy() ? size.width - 20 : size.width / 2 + 260, bottom: size.height - (drop.visible ? 142 : 86), top: roomy() ? null : 84 / zoom + 58, zoom, narrow: !roomy() || zoom > 1 }),
     showPicker: () => show(picker),
     /**
      * `waits` is whether you chose to wait for a player, or null while there's nothing to choose. `seconds` is how long
@@ -368,7 +368,7 @@ export function createMenu(tooltip: Tooltip, saved: PlanetId[], actions: MenuAct
       place(floor, 0, 0);
       act.position.set(w / 2 - 150, h - 90);
       deck.position.set(roomy() ? w - 270 : w / 2 - 125, roomy() ? h - 72 : h - 148);
-      place(hint, w / 2, roomy() ? h - 112 : h - 172);
+      place(hint, w / 2, roomy() ? h - 100 : h - 160);
       if (stacked !== (shape === "tall")) { stacked = shape === "tall"; redraw(); }
       const fit = shape === "wide" ? Math.min(1, (fullWidth - 24) / width) : Math.min(1 / scale, (fullWidth - 16) / width, (fullHeight - 132) / tall);
       picker.scale.set(fit);

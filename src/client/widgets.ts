@@ -2,7 +2,8 @@ import { Container, Graphics, type Text } from "pixi.js";
 import { audio } from "./sound.js";
 import { COLORS, frame, label } from "./theme.js";
 
-export interface Tip { title: string; text: string; }
+/** `width` is where its lines break, 300 unless it's a long one. */
+export interface Tip { title: string; text: string; width?: number; }
 
 /** One tooltip for the whole game: rules live here, so screens stay short. */
 export function createTooltip(layer: Container, bounds: () => { width: number; height: number }) {
@@ -15,16 +16,21 @@ export function createTooltip(layer: Container, bounds: () => { width: number; h
   root.addChild(back, title, body);
   layer.addChild(root);
   let owner: Container | null = null;
+  /** Opened with a tap: it stays until the next one. */
+  let pinned = false;
 
-  const hide = () => { owner = null; root.visible = false; };
+  const hide = () => { owner = null; pinned = false; root.visible = false; };
+  addEventListener("pointerdown", () => { if (pinned) { hide(); } }, true);
   return {
-    attach(target: Container, tip: () => Tip | null) {
+    /** With a finger it shows while you hold it. With `tap`, a tap leaves it open. */
+    attach(target: Container, tip: () => Tip | null, tap = false) {
       target.eventMode = "static";
       target.on("pointerover", () => {
         const content = tip();
         if (!content) { return; }
         owner = target;
         title.text = content.title;
+        body.style.wordWrapWidth = content.width ?? 300;
         body.text = content.text;
         const width = Math.max(title.width, body.width) + 32;
         const height = body.height + 54;
@@ -40,9 +46,12 @@ export function createTooltip(layer: Container, bounds: () => { width: number; h
         );
         root.visible = true;
       });
-      target.on("pointerout", () => { if (owner === target) { hide(); } });
+      target.on("pointerout", () => { if (owner === target && !pinned) { hide(); } });
+      if (tap) { target.on("pointertap", (e) => { pinned = e.pointerType === "touch" && owner === target; }); }
     },
     hide,
+    /** A long one is open, which covers part of the table. */
+    covers: () => root.visible && body.style.wordWrapWidth > 300,
   };
 }
 export type Tooltip = ReturnType<typeof createTooltip>;

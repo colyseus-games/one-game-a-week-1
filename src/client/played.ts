@@ -60,8 +60,10 @@ export function createPlayedCards(art: CardArt) {
       }
       const tall = CAPTION + (entries.length - 1) * STEP + HEIGHT;
       const below = !chat.writes && panelBottom + 12 + tall < height - 116;
-      const top = panelBottom === 0 ? Math.max(118, Math.min(height * 0.46 - tall / 2, chat.top - tall - 14)) : below ? panelBottom + 12 : 118;
-      const beside = chat.writes || (panelBottom > 0 && !below);
+      // an upright phone has the room under the table
+      const tallPhone = width < 960;
+      const top = tallPhone ? Math.max(118, (chat.writes ? height - 352 : chat.top) - tall - 14) : panelBottom === 0 ? Math.max(118, Math.min(height * 0.46 - tall / 2, chat.top - tall - 14)) : below ? panelBottom + 12 : 118;
+      const beside = !tallPhone && (chat.writes || (panelBottom > 0 && !below));
       onRight = beside && fight === 0;
       root.position.set(onRight ? width - 330 : beside ? Math.max(360, chat.writes ? chat.right + WIDTH / 2 + 18 : 0) : 124, top);
       const ease = 1 - Math.exp(-12 * dt);

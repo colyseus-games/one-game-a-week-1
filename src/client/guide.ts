@@ -81,11 +81,12 @@ export function createGuide(tooltip: Tooltip, actions: { go(step: Step): void; h
     set({ guide }: OwnProfile) { done = guide.done; hidden = guide.hidden; redraw(); },
     /** Hasn't taken the lesson, and may still want to. */
     fresh: () => !hidden && !done.includes("lesson"),
-    /** `right` and `bottom` are where its corner goes; on phones it hangs from `top` instead. */
-    place(area: { width: number; right: number; bottom: number; top: number; narrow: boolean }) {
+    /** `right` and `bottom` are where its corner goes; on upright phones it hangs from `top` instead. `narrow` only shows the next step. */
+    place(area: { width: number; right: number; bottom: number; top: number | null; zoom: number; narrow: boolean }) {
+      root.scale.set(area.zoom);
       if (narrow !== area.narrow) { narrow = area.narrow; redraw(); }
-      list.position.set(narrow ? (area.width - WIDTH) / 2 : area.right - WIDTH, narrow ? area.top : area.bottom - height);
-      open.position.set(area.right - 46, narrow ? area.top : area.bottom - 46);
+      list.position.set(area.top !== null ? (area.width - WIDTH) / 2 : area.right - WIDTH, area.top ?? area.bottom - height);
+      open.position.set(area.right - 46, area.top ?? area.bottom - 46);
     },
   };
 }
