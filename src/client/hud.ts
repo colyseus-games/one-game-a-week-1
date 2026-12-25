@@ -230,7 +230,7 @@ export function createHud(tooltip: Tooltip, actions: { endTurn(): void; leave():
       energyLabel.text = extra > 0 ? `energy (${extra} extra)` : "energy";
       drawPips(energyPips, mine, 21, 70, 15.5, 6.5);
       deck.text = watching ? `${info.connected[seat] ? "" : "Disconnected\n"}${info.hands[seat]} cards\nDeck ${mine.deck.length}` : `Deck ${mine.deck.length}`;
-      theirs.text = `${info.names[1 - seat]}\n${[...new Set(them.planets)].map((id) => PLANETS[id].name).join(" + ")}\n${info.hands[1 - seat]} cards, ${them.energy}/${flippedOf(them).length} energy`
+      theirs.text = `${info.names[1 - seat]}\n${[...new Set(them.planets)].map((id) => PLANETS[id].name).join(" + ")}\n${them.energy}/${flippedOf(them).length} energy`
         + (info.connected[1 - seat] ? "" : "\nDisconnected. A bot steps in soon");
       drawPips(theirPips, them, 25, theirs.y + theirs.height + 12, 14, 5.5);
       advice.text = advise;
@@ -272,6 +272,8 @@ export function createHud(tooltip: Tooltip, actions: { endTurn(): void; leave():
     },
     /** The main button on screen, and where the coach fits: above it, or under the score. */
     endBounds: () => endTurn.getBounds(),
+    /** Between what's said about the enemy and the score, or below the score where that's narrow. */
+    handSpot: (w: number) => (w < 960 ? { x: w * 0.36, y: score.y + 66 * score.scale.y + 78 } : { x: (Math.max(150, theirs.x + theirs.width) + 10 + score.x) / 2 - 8, y: 44 }),
     coachSpot: () => [turn.y, score.y + 66 * score.scale.y] as const,
     /** How far from the bottom the chat goes: above the energy, or beside or above the result. */
     chatBottom(h: number) {

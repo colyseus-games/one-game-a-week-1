@@ -1,5 +1,5 @@
 // Takes pictures of the real game in its important states, for looking at them side by side with the ones in
-// Documentation/ArtDirection/images: node scripts/art/gallery/states.mjs <folder> [cafe] [match]
+// Documentation/ArtDirection/images: node scripts/art/gallery/states.mjs <folder> [cafe] [trade] [grade] [match]
 // Two browsers play on a server of their own, whose database lies in a temporary folder, with coins and cards to look at.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
+import { matchMaker } from "colyseus";
 
 const [out = ".smoke/states", ...only] = process.argv.slice(2);
 const wants = (part) => only.length === 0 || only.includes(part);
@@ -26,7 +27,7 @@ const { CARDS } = await server.ssrLoadModule("/src/shared/cards.ts");
 const { freshProfile, starterDeck, addCopy } = await server.ssrLoadModule("/src/shared/collection.ts");
 
 /** A guest with a starter deck, coins, and one or two of most cards, some of them worn and some graded. */
-function guest(key, planets) {
+function guest(key, planets, change = () => {}) {
   const profile = { ...freshProfile(), starter: true, coins: 5000, packs: 2, stamps: 3 };
   Object.keys(CARDS).forEach((id, i) => {
     if (i % 5 === 4) { return; }
@@ -35,6 +36,7 @@ function guest(key, planets) {
   const deck = starterDeck(planets);
   Object.assign(profile, Array.isArray(deck) ? { deck } : deck);
   for (const id of profile.deck) { if (!profile.cards[id]) { addCopy(profile, id, { id: 9000 + Math.floor(Math.random() * 1000), grade: 8, graded: false }); } }
+  change(profile);
   const db = new DatabaseSync(join(state, "game.db"));
   db.exec("PRAGMA busy_timeout = 4000");
   db.prepare("INSERT OR REPLACE INTO players VALUES (?, ?)").run(createHash("sha256").update(key).digest("hex"), JSON.stringify(profile));
@@ -44,10 +46,10 @@ await server.ssrLoadModule("/src/storage.ts").catch(() => {});
 
 const browser = await chromium.launch({ ...BROWSER, args: ["--enable-unsafe-swiftshader", "--enable-gpu", "--use-angle=metal", "--mute-audio"] });
 const problems = [];
-async function open(n, planets) {
+async function open(n, planets, change, phone) {
   const key = String(n).repeat(48);
-  guest(key, planets);
-  const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+  guest(key, planets, change);
+  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport: { width: WIDTH, height: HEIGHT } });
   await context.addInitScript((guest) => localStorage.setItem("moonhold-key", JSON.stringify({ guest })), key);
   const page = await context.newPage();
   page.on("pageerror", (err) => problems.push(`${n}: ${err.message}`));
@@ -58,6 +60,11 @@ async function open(n, planets) {
   return page;
 }
 const shot = async (page, name) => { await page.screenshot({ path: join(out, `${name}.png`) }); console.log("Saved", name); };
+/** The café floor and who stands on it, in the order they came. */
+const floor = () => {
+  const room = matchMaker.getLocalRoomById([...matchMaker.driver.rooms ?? []].find(({ name }) => name === "lobby")?.roomId);
+  return { room, stand(...places) { room.clients.forEach(({ sessionId }, i) => { if (places[i]) { const [x, z] = places[i]; Object.assign(room.walkers.get(sessionId), { x, z }); Object.assign(room.state.guests.get(sessionId), { x, z }); } }); } };
+};
 const hold = async (page, key, ms) => { await page.keyboard.down(key); await page.waitForTimeout(ms); await page.keyboard.up(key); await page.waitForTimeout(400); };
 const drag = async (page, from, to) => {
   await page.mouse.move(...from);
@@ -106,6 +113,90 @@ try {
     await shot(page, "booster-open");
     await page.close();
   }
+  if (wants("trade")) {
+    // one opens a booster with a super rare in it while the other two watch, then two of them trade
+    const pulls = ["vitrix-m1", "vitrix-m2", "vitrix-m4", "vitrix-m6", "cafe-sword"].map((card, i) => ({ card, copy: { id: 50 + i, grade: 9 - i, graded: false } }));
+    const page = await open(4, ["vitrix", "cindra"], (profile) => { for (const { card, copy } of pulls) { addCopy(profile, card, copy); } });
+    const other = await open(5, ["mosshara", "nocthra"]), phone = await open(6, ["mosshara", "cindra"], undefined, true);
+    const puller = await open(7, ["vitrix", "cindra"], (profile) => { profile.unopened = { id: "shown", planet: "vitrix", pulls }; for (const { card, copy } of pulls) { addCopy(profile, card, copy); } });
+    // so nobody stands in front of the one with the booster
+    floor().stand([-1.1, 2.5], [-0.2, 2.9], [0.75, 2.6], [0.2, 0.9]);
+    await page.waitForTimeout(900);
+    await shot(page, "pack-held");
+    await puller.keyboard.press("Space");
+    await page.waitForTimeout(700);
+    await shot(page, "pack-ripped");
+    await page.waitForTimeout(1500);
+    for (let i = 0; i < 4; i++) { await puller.keyboard.press("Space"); await page.waitForTimeout(1200); if (i === 1) { await shot(page, "pack-cards"); } }
+    await puller.keyboard.press("Space");
+    await page.waitForTimeout(1500);
+    for (let i = 0; i < 4; i++) { await puller.keyboard.press("Space"); await page.waitForTimeout(700); }
+    for (let i = 0; i < 4; i++) { await page.waitForTimeout(350); await shot(page, `pack-super-${i}`); }
+    await shot(phone, "pack-super-phone");
+    await puller.keyboard.press("Space");
+    await puller.waitForTimeout(500);
+    await shot(puller, "pack-super-own");
+    await page.waitForTimeout(500);
+    await puller.close();
+    await page.waitForTimeout(800);
+    await shot(page, "trade-button");
+    // whoever is closest gets asked
+    await page.keyboard.press("KeyF");
+    await page.waitForTimeout(700);
+    await shot(page, "trade-asked");
+    for (const [one, name] of [[other, "other"], [phone, "phone"]]) { await shot(one, `trade-ask-${name}`); }
+    await other.keyboard.press("KeyF");
+    await page.waitForTimeout(1200);
+    // both put cards in, one agrees, then the other
+    for (const [x, y] of [[90, 215], [200, 215], [310, 215]]) { await page.mouse.click(x, y); await page.waitForTimeout(350); }
+    for (const [x, y] of [[200, 215], [90, 215]]) { await other.mouse.click(x, y); await other.waitForTimeout(350); }
+    await page.mouse.move(640, 20);
+    await page.waitForTimeout(1500);
+    await shot(page, "trade-offers");
+    await other.mouse.click(922, 652);
+    await page.waitForTimeout(500);
+    await shot(page, "trade-agreed");
+    await page.mouse.move(800, 220);
+    await page.waitForTimeout(400);
+    await shot(page, "trade-reading");
+    await page.mouse.click(922, 652);
+    await page.waitForTimeout(550);
+    await shot(page, "trade-swap");
+    await page.waitForTimeout(1500);
+    await shot(page, "trade-done");
+    await other.keyboard.press("Space");
+    await page.keyboard.press("Space");
+    floor().stand([-2.6, 2.6], [0.4, 2.6], [-0.4, 2.6]);
+    await phone.waitForTimeout(600);
+    await phone.keyboard.press("KeyF");
+    await phone.waitForTimeout(700);
+    await other.keyboard.press("KeyF");
+    await phone.waitForTimeout(1200);
+    await other.mouse.click(90, 215);
+    await phone.waitForTimeout(500);
+    await shot(phone, "trade-phone");
+  }
+  if (wants("grade")) {
+    // the server says what it graded, as it does at the counter
+    const page = await open(8, ["vitrix", "cindra"]), phone = await open(9, ["mosshara", "cindra"], undefined, true);
+    const grade = (n, graded) => floor().room.clients.at(n).send("graded", graded);
+    const frames = async (one, name, moments) => { let at = 0; for (const [moment, what] of moments) { await one.waitForTimeout(Math.max(0, moment - at)); at = moment; const start = Date.now(); await shot(one, `${name}-${what}`); at += Date.now() - start; } };
+    await Promise.all([
+      (async () => {
+        grade(-2, { card: "vitrix-ninja", id: 7, from: 9, grade: 10 });
+        await frames(page, "grade", [[350, "in"], [800, "fall"], [1700, "scan-1"], [2600, "scan-2"], [3500, "shut"], [4500, "out"], [5000, "rise"], [6400, "sealed"]]);
+        await page.mouse.click(WIDTH / 2, HEIGHT / 2);
+        await frames(page, "grade", [[200, "flap"], [650, "slide"], [2600, "lamps"], [6500, "ten"]]);
+        await page.keyboard.press("Space");
+      })(),
+      (async () => {
+        grade(-1, { card: "cindra-m1", id: 8, from: 4, grade: 4 });
+        await frames(phone, "grade-phone", [[2300, "scan"], [6300, "sealed"]]);
+        await drag(phone, [90, 520], [310, 360]);
+        await frames(phone, "grade-phone", [[60, "ripped"], [4000, "done"]]);
+      })(),
+    ]);
+  }
   if (wants("match")) {
     const pages = [await open(2, ["vitrix", "cindra"]), await open(3, ["mosshara", "nocthra"])];
     for (const page of pages) { await page.keyboard.press("Space"); await page.waitForTimeout(900); }
@@ -128,6 +219,12 @@ try {
     await pages[0].mouse.move(640, HEIGHT - 60);
     await pages[0].waitForTimeout(500);
     await shot(pages[0], "match-hand");
+    await pages[0].mouse.move(WIDTH - 60, 118);
+    await pages[0].waitForTimeout(500);
+    await shot(pages[0], "match-log");
+    await pages[1].setViewportSize({ width: 390, height: 844 });
+    await pages[1].waitForTimeout(1200);
+    await shot(pages[1], "match-tall");
   }
 } catch (err) { problems.push(err.message); } finally {
   await browser.close();

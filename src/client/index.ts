@@ -33,13 +33,19 @@ import { createLoading } from "./loading.js";
 import type { Target } from "./lobby.js";
 import { createMenu } from "./menu.js";
 import { createPlayedCards, type Spot } from "./played.js";
+import { createPlayLog } from "./playLog.js";
+import { createEnemyHand } from "./enemyHand.js";
 import { createScene } from "./scene.js";
 import { audio } from "./sound.js";
 import { THEIRS, TIMER_SECONDS } from "./soundConfig.js";
 import { createSoundPanel } from "./soundPanel.js";
 import { createShowdownPanel } from "./showdown.js";
+import { castOf, spellIn } from "./spellLooks.js";
 import { ALARM_SECONDS, COLORS, frame, label, sideColor, explainGear, explainText, loadFont, termTags } from "./theme.js";
-import { createTooltip } from "./widgets.js";
+import { touchZoom } from "./screen.js";
+import { createTrade, createTradeAsk } from "./trade.js";
+import { TRADE_ASK_SECONDS, type TradeEnd, type TradeView } from "../shared/trading.js";
+import { Button, createTooltip } from "./widgets.js";
 
 const client = new ColyseusSDK<typeof server>(endpoint);
 const loading = createLoading();
@@ -146,6 +152,7 @@ async function main() {
   termsText.position.set(14, 11);
   terms.addChild(termsBack, termsText);
   const played = createPlayedCards(art);
+  const playLog = createPlayLog(art), enemyHand = createEnemyHand(art);
   const over = new Container();
   let size = { width: 1280, height: 720 };
   const tooltip = createTooltip(over, () => size);
@@ -271,11 +278,17 @@ async function main() {
     stay: () => menu.root.visible,
   });
   /** Something else is open over the café or the match. */
-  const covered = () => deckView.isOpen() || booster.isOpen() || grading.isOpen() || account.isOpen() || sounds.isOpen();
+  const covered = () => deckView.isOpen() || booster.isOpen() || grading.isOpen() || account.isOpen() || sounds.isOpen() || trade.isOpen();
   /** Always there, but under the screens that cover everything it only shows while you write. */
   function placeChat() {
     if (chat.isOpen() && account.isOpen()) { chat.close(); }
     const scale = ui.scale.x, playing = hud.root.visible;
+    if (trade.isOpen() && !account.isOpen() && !sounds.isOpen()) {
+      // you can talk about it meanwhile
+      const { left, bottom, width, logHeight } = trade.chatSpot();
+      chat.place({ left: left * scale, width: width * scale, bottom: touch && chat.isOpen() ? null : bottom * scale, logHeight: logHeight * scale, font: Math.max(13, 15 * scale), faint: false });
+      return chat.show(true);
+    }
     const left = 16 * scale, width = Math.min(app.screen.width - left * 2, playing ? Math.max(170, 212 * scale) : Math.max(240, 320 * scale));
     const bottom = playing ? hud.chatBottom(size.height) : menu.chatBottom((left + width) / scale);
     chat.place({
@@ -322,10 +335,47 @@ async function main() {
   });
   const grading = createGrading(art);
   const booster = createBooster(art, {
+    ripped: () => floor?.send("ripPack"),
+    shown: (index) => floor?.send("turnCard", { index }),
+    closed: () => floor?.send("putPackAway"),
     again: openBooster,
     turned: () => { turnedOver = true; floor?.send("opened", { id: shownBooster }); },
     done: () => { ordered = true; menu.showFloor(); say("Put your new cards in your deck", COLORS.teal); },
   });
+  const trade = createTrade(art, {
+    offer: (cards) => floor?.send("tradeOffer", { cards }),
+    ready: (rev, ready) => floor?.send("tradeReady", { rev, ready }),
+    leave: () => { if (floor) { floor.send("tradeLeave"); } else { trade.close(); } },
+  });
+  const tradeAsk = createTradeAsk({
+    answer(guest, yes) {
+      if (yes) { deckView.hide(); if (menu.ordering()) { menu.showFloor(); } halt(); }
+      floor?.send("tradeAnswer", { guest, yes });
+    },
+  });
+  /** The guest that was clicked, or null: then it's whoever stands next to you. And who was asked last, until when they can answer. */
+  let tapped: string | null = null, asked: { guest: string; until: number } | null = null;
+  const tradeButton = new Button("", 178, 44, "primary", () => askToTrade());
+  tradeButton.visible = false;
+  const partner = () => (tapped && scene.lobby.free(tapped) ? tapped : scene.lobby.neighbor());
+  function askToTrade() {
+    const guest = walking() && scene.lobby.free() ? partner() : null;
+    if (!guest || asked) { return; }
+    if (!profile?.starter) { return say("Get your free cards from the cashier first", COLORS.lamp); }
+    asked = { guest, until: time + TRADE_ASK_SECONDS };
+    floor?.send("tradeAsk", { guest });
+  }
+  /** The button over the head of someone you could trade with. */
+  function placeTradeButton() {
+    if (asked && time > asked.until) { say(`${scene.lobby.speaker(asked.guest)?.name ?? "They"} didn't answer`, COLORS.muted); asked = null; }
+    const guest = walking() && scene.lobby.free() ? asked?.guest ?? partner() : null, at = guest && scene.lobby.overHead(guest);
+    tradeButton.visible = !!at;
+    if (!at) { return; }
+    tradeButton.set(asked ? "Asked them…" : touch ? "Trade cards" : "Trade cards (F)", !asked);
+    const zoom = touchZoom(size.width, size.height, ui.scale.x);
+    tradeButton.scale.set(zoom);
+    tradeButton.position.set(Math.max(8, Math.min(size.width - 186 * zoom, at.x - 89 * zoom)), Math.max(8, at.y - 48 * zoom));
+  }
   function openBooster(planet: BoosterKind) {
     if (opening) { return; }
     if (!floor) { say("Reconnecting…", COLORS.danger); return; }
@@ -336,7 +386,7 @@ async function main() {
   function showUnopened() {
     const next = profile?.unopened;
     if (!next || next.id === shownBooster || !floor || room || connecting || loading.isOpen()) { return; }
-    if (deckView.isOpen() || account.isOpen() || (booster.isOpen() && !turnedOver)) { return; }
+    if (deckView.isOpen() || account.isOpen() || trade.isOpen() || (booster.isOpen() && !turnedOver)) { return; }
     if (booster.isOpen() && !opening) { return; } // bought elsewhere: it comes after "Done"
     if (!next.pulls.every(({ card }) => isCard(card))) { return; } // this page is older than the card
     halt();
@@ -346,6 +396,7 @@ async function main() {
     opening = false;
     turnedOver = false;
     shownBooster = next.id;
+    floor.send("holdPack", { id: next.id }); // so the others can watch
     booster.show(next.planet, next.pulls, profile.cards, menu.canOpen(next.planet));
   }
   const account = createAccount((type, data) => {
@@ -382,6 +433,7 @@ async function main() {
     menu.setProfile(next);
     guide.set(next);
     deckView.setProfile(next);
+    trade.setProfile(next);
     account.set(next);
     // the server missed that it was opened
     if (turnedOver && next.unopened?.id === shownBooster) { floor?.send("opened", { id: shownBooster }); }
@@ -403,7 +455,7 @@ async function main() {
   scene.lobby.furnish(art);
   const showdownPanel = createShowdownPanel(tooltip, art);
   hud.root.addChildAt(showdownPanel.root, 0);
-  ui.addChild(scene.lobby.labels, labels, choice.root, hud.root, handLayer, played.root, preview, terms, actionPanel.root, menu.root, guide.root, deckView.root, grading.root, booster.root, over);
+  ui.addChild(scene.lobby.labels, tradeButton, labels, choice.root, enemyHand.root, hud.root, playLog.root, handLayer, played.root, playLog.reader, preview, terms, actionPanel.root, menu.root, guide.root, deckView.root, grading.root, booster.root, trade.root, tradeAsk.root, over);
   app.stage.addChild(lines, ui, aim);
 
   function layout() {
@@ -418,7 +470,14 @@ async function main() {
     deckView.layout(size.width, size.height, scale);
     booster.layout(size.width, size.height, scale);
     grading.layout(size.width, size.height, scale);
+    trade.layout(size.width, size.height, scale);
+    tradeAsk.place(size.width, size.height, scale);
     showdownPanel.root.position.set(16, 112);
+    // the log goes between the buttons and the turn, the enemy's cards beside their name
+    const zoom = touchZoom(size.width, size.height, scale), narrow = size.width < 960, spot = hud.handSpot(size.width), top = narrow ? spot.y + 70 : size.width < 1160 ? 122 : 74;
+    playLog.layout(size.width - 20, top, (narrow ? size.height * 0.56 : size.height * 0.5) - 106 - top, zoom, size.width, size.height);
+    enemyHand.root.position.copyFrom(spot);
+    enemyHand.root.scale.set(narrow ? 1.35 : Math.min(1, (size.width - 1010) / 190));
   }
   layout();
   app.renderer.on("resize", layout);
@@ -442,6 +501,23 @@ async function main() {
         joined.onMessage("profile", setProfile);
         joined.onMessage("denied", (reason: string) => { opening = false; if (!room) { say(reason, COLORS.danger); } });
         joined.onMessage("graded", (graded: Graded) => { if (!room && !connecting) { grading.show(graded); } });
+        joined.onMessage("tradeAsk", ({ guest, name }: { guest: string; name: string }) => { if (!room && !connecting) { tradeAsk.add(guest, name); } });
+        joined.onMessage("tradeAskOver", ({ guest }: { guest: string }) => tradeAsk.remove(guest));
+        joined.onMessage("tradeRefused", ({ guest, reason }: { guest: string; reason: string }) => {
+          if (asked?.guest === guest) { asked = null; }
+          tradeAsk.remove(guest);
+          if (!room) { say(reason, COLORS.lamp); }
+        });
+        joined.onMessage("trade", (view: TradeView) => {
+          asked = null;
+          tapped = null;
+          tradeAsk.clear();
+          if (room || connecting) { joined.send("tradeLeave"); return; }
+          if (!trade.isOpen()) { halt(); errand = null; tooltip.hide(); deckView.hide(); if (menu.ordering()) { menu.showFloor(); } }
+          trade.show(view);
+        });
+        joined.onMessage("tradeEnd", (end: TradeEnd) => { const reason = trade.end(end); if (reason && !room) { say(reason, COLORS.lamp); } });
+        joined.onDrop(() => { trade.close(); tradeAsk.clear(); asked = null; }); // the server ends it too
         joined.onMessage("account", (answer: { key?: string | null; profile?: OwnProfile; error?: string }) => {
           const text = account.answer(answer);
           signingIn = false;
@@ -482,6 +558,9 @@ async function main() {
         joined.onLeave(() => {
           floor = null;
           opening = false;
+          trade.close();
+          tradeAsk.clear();
+          asked = null;
           if (account.giveUp()) { signInDue = inDiscord; }
           scene.lobby.sync(null, "");
           if (connecting) { turnedAway("Connection lost"); }
@@ -560,7 +639,7 @@ async function main() {
       const { coins, firstWin, stamps, booster } = reward;
       hud.setReward(`+${coins + firstWin} coins${firstWin ? `, ${firstWin} of them for today's first win` : ""}\n${booster ? "Stamp card full: a free booster!" : `Stamp ${stamps} of ${STAMPS} for a free booster`}`);
     });
-    joined.onMessage("events", (events: GameEvent[]) => { if (current()) { showSevering(showDenial(showSwarm(events))).forEach(showEvent); showCauses(events); showClashResult(events); } });
+    joined.onMessage("events", (events: GameEvent[]) => { if (current()) { showSpells(events); showSevering(showDenial(showSwarm(events))).forEach(showEvent); showCauses(events); showClashResult(events); } });
     joined.onMessage("refused", (reason: string) => {
       audio.play("error");
       pendingCards.clear();
@@ -621,6 +700,8 @@ async function main() {
     hovered = {};
     press = null;
     played.clear();
+    playLog.clear();
+    enemyHand.clear();
     hud.root.visible = false;
     menu.root.visible = true;
     menu.showFloor();
@@ -751,6 +832,7 @@ async function main() {
       e.preventDefault(); // or the field starts with a "t"
       return chat.open();
     }
+    if (e.code === "KeyF" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && walking()) { return askToTrade(); }
     if ((e.code === "KeyE" || e.code === "KeyQ") && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && walking()) {
       if (e.code === "KeyQ") { floor?.send("drop"); } else if (scene.lobby.cup()) { floor?.send("sip"); } else if (usable()?.kind === "coffee") { order("cappuccino"); }
       return;
@@ -759,7 +841,7 @@ async function main() {
     if (!key || e.ctrlKey || e.metaKey || e.altKey) { return; }
     e.preventDefault();
     if (e.repeat) { return; }
-    if (booster.isOpen() || grading.isOpen() || account.isOpen() || sounds.isOpen()) { return; }
+    if (booster.isOpen() || grading.isOpen() || account.isOpen() || sounds.isOpen() || trade.isOpen()) { return; }
     if (deckView.isOpen()) {
       if (key === "left" || key === "right") { deckView.turnPage(key === "left" ? -1 : 1); } else { deckView.turnGroup(key === "up" ? -1 : 1); }
       return;
@@ -853,6 +935,11 @@ async function main() {
     if (deckView.isOpen()) { showTurn(); }
     syncHand();
     syncLabels();
+    const running = state.phase !== "finisher" && state.phase !== "over", local = (x: number, y: number, z: number) => { const at = scene.pointOnScreen(x, y, z); return at && ui.toLocal(at); };
+    enemyHand.root.visible = playLog.root.visible = running;
+    enemyHand.set(state.sides[1 - seat].hand, local(-1.74, 0.15, -1), local(0, 0.3, -1.02));
+    playLog.set([...state.plays ?? []], seat, [...state.sides].map((side) => side.name), watching);
+    if (!running) { playLog.close(); }
   }
 
   const usesOfBoth = (m: Monster) => [false, true].flatMap((gear) => usesOf(match, seat, m, gear));
@@ -1056,6 +1143,15 @@ async function main() {
       for (const m of at(match, clashing, mine ? seat : 1 - seat)) { scene.cheer(m.id); }
     }
     clashing = -1;
+  }
+
+  /** What Tricks and Gear look like as they take effect. A Trick that happens twice is seen twice. */
+  function showSpells(events: GameEvent[]) {
+    if (!match) { return; }
+    for (const event of events) {
+      const look = spellIn(event, match.showdown !== null);
+      if (look && "seat" in event) { scene.spell(look, castOf(look, event, events, match), event.type === "echo" ? 0.5 : 0); }
+    }
   }
 
   function showEvent(event: GameEvent) {
@@ -1290,6 +1386,7 @@ async function main() {
     return card ? { card } : choosing() ? {} : { monster: monsterUnder(pointer) };
   };
   app.stage.on("pointerdown", (e) => {
+    playLog.close();
     if (e.button !== 0 || !e.isPrimary) { return; }
     pointer.copyFrom(e.global);
     touch = e.pointerType === "touch";
@@ -1297,6 +1394,9 @@ async function main() {
       if (!walking()) { return; }
       const eye = scene.lobby.eyeUnder(pointer);
       if (eye !== -1) { return watch(eye); }
+      const someone = scene.lobby.guestUnder(pointer);
+      if (someone) { tapped = someone; return; }
+      tapped = null;
       const target = scene.lobby.under(pointer)?.target;
       if (target) { goTo(target); } else { leading = true; lead(); }
       return;
@@ -1407,6 +1507,7 @@ async function main() {
       if (watching) { return leaveTable(); }
       if (acting) { acting = null; dirty = true; return; }
       if (grading.isOpen()) { return grading.press(); }
+      if (trade.isOpen()) { return trade.escape(); }
       if (menu.ordering() && !covered()) { return menu.showFloor(); }
       account.close();
       deckView.hide();
@@ -1415,6 +1516,7 @@ async function main() {
     e.preventDefault();
     if (account.isOpen()) { return; }
     if (grading.isOpen()) { grading.press(); }
+    else if (trade.isOpen()) { trade.press(); }
     else if (booster.isOpen()) { booster.press(); }
     else if (deckView.isOpen()) { deckView.hide(); }
     else if (menu.root.visible) { audio.play("click"); menu.press(); }
@@ -1702,7 +1804,7 @@ async function main() {
     scene.update(dt, held);
     app.canvas.style.cursor = drag ? "grabbing" : "";
     const ware = scene.lobby.wareUnder(walking() && !touch ? pointer : null);
-    app.stage.cursor = ware || (walking() && scene.lobby.eyeUnder(pointer) !== -1) ? "pointer" : drag ? "grabbing" : watching ? "default" : hovered.card || hovered.monster !== undefined ? "grab" : "default";
+    app.stage.cursor = ware || (walking() && (scene.lobby.eyeUnder(pointer) !== -1 || scene.lobby.guestUnder(pointer) !== null)) ? "pointer" : drag ? "grabbing" : watching ? "default" : hovered.card || hovered.monster !== undefined ? "grab" : "default";
 
     const user = acting && !acting.aiming && match ? scene.pieceOnScreen(acting.monster, 0.6) : null;
     actionPanel.root.visible = user !== null;
@@ -1724,11 +1826,16 @@ async function main() {
       if (quiet) { played.clear(); }
       played.tick(dt, size, showdownPanel.bottom(), match.showdown?.moon ?? -1, chatArea());
       choice.tick(dt, size);
+      playLog.tick(dt);
+      enemyHand.tick(dt);
       drawAim();
     }
     deckView.tick(dt, grading.isOpen() || booster.isOpen() || account.isOpen() || sounds.isOpen());
     booster.tick(dt);
     grading.tick(dt);
+    trade.tick(dt);
+    tradeAsk.tick(dt);
+    placeTradeButton();
     drawFinisher();
     placePreview();
     for (let i = floaters.length - 1; i >= 0; i--) {

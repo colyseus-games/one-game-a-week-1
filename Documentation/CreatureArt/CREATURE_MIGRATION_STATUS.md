@@ -1,6 +1,6 @@
 # How far along we are
 
-**Everything is made.** All 137 creatures on cards, every object on a Trick, Gear or energy card, and all worlds behind them come from `scripts/creatures/`.
+**Everything is made.** All 141 creatures on cards, every object on a Trick, Gear or energy card, and all worlds behind them come from `scripts/creatures/`.
 Every creature was looked at in the review room and passes `pnpm creatures:check`, and every card was repainted and looked at.
 
 The ideas are written at the top of each creature's own file. Card ids never change, because players' collections are saved by them; names may.
@@ -29,6 +29,7 @@ The ideas are written at the top of each creature's own file. Card ids never cha
 | `cindra-m6` | Kiln Drake |  |
 | `cindra-macaque` | Meteor Macaque | new in the 7th century |
 | `cindra-match` | Matchbox Mimic | Match Fiend |
+| `cindra-mofu` | Hinoko, the Ember Mofu | new in the 7th century |
 | `cindra-mole` | Drill Mole | Magma Mauler |
 | `cindra-newt` | Siege Salamander |  |
 | `cindra-ninja` | Soot Ninja | new in the 7th century |
@@ -66,6 +67,7 @@ The ideas are written at the top of each creature's own file. Card ids never cha
 | `vitrix-m6` | Tempest Leviathan |  |
 | `vitrix-manta` | Gravity Manta |  |
 | `vitrix-minnow` | Snapshot Minnow | Blink Barracuda |
+| `vitrix-mofu` | Koyuki, the Frost Mofu | new in the 7th century |
 | `vitrix-narwhal` | Echo Narwhal | Echo Lancer |
 | `vitrix-ninja` | Ripple Ninja | new in the 7th century |
 | `vitrix-octopus` | Chronarch |  |
@@ -103,6 +105,7 @@ The ideas are written at the top of each creature's own file. Card ids never cha
 | `mosshara-m4b` | Space Unicorn |  |
 | `mosshara-m6` | Canopy Titan |  |
 | `mosshara-marshal` | Hedgehog Marshal | Bramble Marshal |
+| `mosshara-mofu` | Wakaba, the Meadow Mofu | new in the 7th century |
 | `mosshara-newt` | Sprinkler Axolotl | Rain Shaman |
 | `mosshara-oak` | Grandmother Oak |  |
 | `mosshara-panda` | Sumo Panda | new in the 7th century |
@@ -137,6 +140,7 @@ The ideas are written at the top of each creature's own file. Card ids never cha
 | `nocthra-m4` | Night Owl |  |
 | `nocthra-m6` | Eclipse Tortoise |  |
 | `nocthra-magpie` | Magpie Baron |  |
+| `nocthra-mofu` | Kage, the Dusk Mofu | new in the 7th century |
 | `nocthra-moose` | Chandelier Moose | Mourning Moose |
 | `nocthra-moth` | Lampshade Moth | Gloom Moth |
 | `nocthra-possum` | Pawnshop Possum | Soul Broker |

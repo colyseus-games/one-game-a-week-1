@@ -62,9 +62,10 @@ export function drawPack(g: Graphics, kind: BoosterKind, scale = 1) {
 
 /** Where the two circles of the crescent on a card back meet, and the angles they meet at. */
 const MOON = { x: 48.06, y: 56.27, out: 0.864, in: 1.326 };
-function cardBack(kind: BoosterKind) {
+/** The back of every card, with an edge in one color. */
+export function cardBack(color: number) {
   const g = new Graphics();
-  g.roundRect(-CARD_WIDTH / 2, -CARD_HEIGHT / 2, CARD_WIDTH, CARD_HEIGHT, 24).fill(night(COLORS.violet)).roundRect(-CARD_WIDTH / 2, -CARD_HEIGHT / 2, CARD_WIDTH, CARD_HEIGHT, 24).stroke({ width: 7, color: packColor(kind), alignment: 1 });
+  g.roundRect(-CARD_WIDTH / 2, -CARD_HEIGHT / 2, CARD_WIDTH, CARD_HEIGHT, 24).fill(night(COLORS.violet)).roundRect(-CARD_WIDTH / 2, -CARD_HEIGHT / 2, CARD_WIDTH, CARD_HEIGHT, 24).stroke({ width: 7, color, alignment: 1 });
   for (const [x, y, r] of [[-92, -140, 4], [84, -118, 6], [104, 62, 4], [-100, 88, 6], [-42, 146, 4], [66, 132, 5]]) { g.star(x, y, 4, r * 2, r * 0.6).fill({ color: COLORS.text, alpha: 0.7 }); }
   g.roundRect(-CARD_WIDTH / 2 + 24, -CARD_HEIGHT / 2 + 24, CARD_WIDTH - 48, CARD_HEIGHT - 48, 14).stroke({ width: 3, color: COLORS.line });
   for (const [r, alpha] of [[116, 0.05], [98, 0.08], [84, 0.12]]) { g.circle(0, 0, r).fill({ color: COLORS.lamp, alpha }); }
@@ -100,8 +101,8 @@ interface Slot {
 /** Half of the wrapper, flying off. */
 interface Half { node: Container; vx: number; vy: number; spin: number; }
 
-/** Opening a booster: swipe through the pack, then turn its cards over one by one, the rare last. */
-export function createBooster(art: CardArt, actions: { again(kind: BoosterKind): void; turned(): void; done(): void }) {
+/** Opening a booster: swipe through the pack, then turn its cards over one by one, the rare last. `ripped`, `shown` and `closed` say what the others on the floor get to see. */
+export function createBooster(art: CardArt, actions: { again(kind: BoosterKind): void; turned(): void; done(): void; ripped?(): void; shown?(index: number): void; closed?(): void }) {
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const root = new Container({ visible: false, eventMode: "static" });
   const dim = new Graphics();
@@ -190,6 +191,7 @@ export function createBooster(art: CardArt, actions: { again(kind: BoosterKind):
     const cut = split(from, to, PACK.width, PACK.height, 6, Math.random);
     if (!sealed || !cut) { return; }
     sealed = false;
+    actions.ripped?.();
     opened = 0;
     swipe = null;
     pack.visible = false;
@@ -254,6 +256,7 @@ export function createBooster(art: CardArt, actions: { again(kind: BoosterKind):
   function land(slot: Slot) {
     const { rarity } = CARDS[slot.card], { x, y } = slot.home, color = colorOfCard(slot.card), force = { common: 0.4, uncommon: 0.65, rare: 1.1, super: 1.2 }[rarity];
     slot.state = "up";
+    actions.shown?.(slots.indexOf(slot));
     slot.time = 0;
     cards.addChild(slot.root);
     // each one a little higher than the one before
@@ -303,7 +306,7 @@ export function createBooster(art: CardArt, actions: { again(kind: BoosterKind):
     done.set("Done", true, more ? "quiet" : "primary");
     layout(size.width, size.height);
   }
-  function hide() { root.visible = false; clear(); }
+  function hide() { root.visible = false; clear(); actions.closed?.(); }
   function fitTitle() { wide = Math.min(1, (size.width - 32) / Math.max(1, title.width / title.scale.x)); }
   function clear() {
     for (const layer of [cards, above, halves]) { for (const child of layer.removeChildren()) { child.destroy({ children: true }); } }
@@ -537,7 +540,7 @@ export function createBooster(art: CardArt, actions: { again(kind: BoosterKind):
       // the border is half outside
       wrapper = { picture, leaf: new Leaf(picture, PACK.width, PACK.height) };
       pack.addChild(wrapper.leaf, slit);
-      backPicture = art.photo(cardBack(from), CARD_WIDTH, CARD_HEIGHT, 1.5);
+      backPicture = art.photo(cardBack(packColor(from)), CARD_WIDTH, CARD_HEIGHT, 1.5);
       slots = pulls.map((pull, i) => {
         // the same card can come twice in one booster
         const later = pulls.slice(i + 1).filter(({ card, coins }) => card === pull.card && !coins).length;

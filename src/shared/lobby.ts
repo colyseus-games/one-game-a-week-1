@@ -1,4 +1,6 @@
 import { CARDS, PLANET_IDS } from "./cards.js";
+import { isCard, type Pull } from "./collection.js";
+import { lookOf, readLook, type Copy } from "./grading.js";
 import type { Match } from "./rules.js";
 
 /** The walkable café: its layout, and how guests move in it. One unit is about one guest's height. */
@@ -73,6 +75,14 @@ export const LITTER_SECONDS = 10;
 export const LITTER = { crowded: 30, full: 50 };
 /** Where the cleaning robot waits, how close it has to be to eat a cup, how long it chews, and its speed next to a guest's. */
 export const ROBOT = { x: 2.7, z: FLOOR.back, reach: 0.34, chew: 1.6, pace: 0.5 };
+/** How long a guest holds up the super rare they pulled, once their booster is put away. */
+export const PRIZE_SECONDS = 9;
+/** A card someone pulled, as the others on the floor see it: "cindra-m1 7/3" is its id and how that copy looks. */
+export const showPull = ({ card, copy }: Pull) => `${card} ${copy ? lookOf(copy) : ""}`;
+export function readPull(text: string): { card: string; copy: Copy | null } | null {
+  const [card, look] = text.split(" ");
+  return isCard(card) ? { card, copy: readLook(look) } : null;
+}
 /** From a table's middle to a chair, and to where guests walk around it. */
 export const CHAIR = 0.78;
 export const TABLE_RADIUS = 1.15;

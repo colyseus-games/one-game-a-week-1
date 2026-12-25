@@ -1,4 +1,5 @@
 import { schema, t, type SchemaType } from "@colyseus/schema";
+import type { BoosterKind } from "../../shared/collection.js";
 import { ROBOT, TABLES, type Drink } from "../../shared/lobby.js";
 
 export const GuestState = schema({
@@ -17,6 +18,14 @@ export const GuestState = schema({
   /** What's in their cup, and how many sips are left: 0 is an empty cup. One is taken off as a sip starts. */
   drink: t.string<Drink>().default("espresso"),
   sips: t.uint8().default(0),
+  /** Is trading cards with another guest. What's in the trade only the two of them see. */
+  trading: t.boolean().default(false),
+  /** The kind of booster in their hands, "" for none, and once it's ripped the cards they turned over: see `showPull`. */
+  pack: t.string<BoosterKind | "">().default(""),
+  ripped: t.boolean().default(false),
+  pulled: t.array("string"),
+  /** The super rare they just pulled and hold up, as in `pulled`. "" for none. */
+  prize: t.string().default(""),
 }, "GuestState");
 export type GuestState = SchemaType<typeof GuestState>;
 

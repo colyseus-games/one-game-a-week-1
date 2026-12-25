@@ -948,6 +948,14 @@ const MONSTER_EFFECTS: Record<string, MonsterEffect> = {
     for (const m of enemies) { weaken(m, 2); }
     return enemies.length > 0;
   },
+  "cindra-mofu": (_match, self) => { boost(self, 2); return true; },
+  "vitrix-mofu": (_match, self) => { armor(self, 1); return true; },
+  "mosshara-mofu": (match, self, events) => sprout(match, self.owner, events, self.card),
+  "nocthra-mofu": (match, self) => {
+    const enemies = self.zone === DOCK ? [] : at(match, self.zone, other(self.owner));
+    for (const m of enemies) { weaken(m, 1); }
+    return enemies.length > 0;
+  },
   "cafe-sword": (match, self, events) => {
     const enemies = at(match, self.zone, other(self.owner));
     for (const m of enemies) { destroy(match, m, events); }

@@ -28,6 +28,27 @@ export function loadPlayer<T>(id: string): T | undefined {
   return row && JSON.parse(row.data as string);
 }
 
+let changing = false;
+
+/**
+ * Saves everything `change` does, or nothing of it: when it throws, or the server stops in the middle of it, the
+ * database is as it was before. It can't wait for anything, so nothing else gets in between.
+ */
+export function atomically<T>(change: () => T): T {
+  if (changing) { return change(); } // part of a larger change
+  db.exec("BEGIN IMMEDIATE");
+  changing = true;
+  try {
+    const result = change();
+    db.exec("COMMIT");
+    return result;
+  } catch (e) {
+    try { db.exec("ROLLBACK"); } catch { /* SQLite did it already */ }
+    throw e;
+  } finally {
+    changing = false;
+  }
+}
 export function savePlayer(id: string, data: unknown) {
   upsert.run(id, JSON.stringify(data));
 }

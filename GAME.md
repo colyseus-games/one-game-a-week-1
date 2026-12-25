@@ -15,6 +15,8 @@ The first version is built. "Later" lists what isn't yet.
 - **Play** takes you straight to a table where someone waits, else to a free one. With all tables taken, the match is played off the floor ("in a match").
 - **Watching** (asked for by Hector): walk up to a table where a match is on and a round eye floats over it. Click or tap it to watch, against a bot too. Spectators see everything the players both see, live, but never a hand, only how many cards are in it. Players aren't told and nothing changes for them. "Stop watching" or Escape goes back to the floor, and so does everyone when the last player leaves.
 - **From across the room** a table shows its match in miniature, redrawn every 2 seconds: cards for each hand, a pawn per monster in its planet's color, and a ring around held moons in the color of the holder's mug. Whoever's move it is leans in, with a hop as it starts. A robot sits there for a bot.
+- **Watching a booster** (asked for by wenish): whoever opens a booster stands still and holds it up, and everyone on the floor sees it tremble, rip apart, and each card come up over their head as they turn it over, in the condition it was pulled in. For a super rare they jump around in a pillar of light, with rings and gems circling, and hold the card up large for 9 more seconds. What's in the pack stays a secret until a card is turned over: the server only shows those (`GuestState.pulled`).
+- **Trading** (asked for by wenish): walk up to a guest and press F or "Trade cards" over their head, or click them (see Trading).
 - **Card grading** (asked for by wenish): the counter on the left, with an owl who has a loupe (see Grading).
 - **First steps** (asked for by wenish): a list at the bottom right shows new guests what there is to do: learn to play, get the starter deck, play a match, open a booster, change the deck, have a card graded, get a coffee and take the advanced lessons. Clicking one walks there. What's done gets a tick, whichever way it was done, and the next one is lit. Nothing waits for it: the X puts it away for good, a "?" in its place brings it back, and it goes by itself once everything is done. Phones only show the next step. It's saved with the profile, and stays away for guests who had a starter deck before there was a list.
 - **Tutorial table** (asked for by wenish), in the back on the right under a neon question mark: a round against Barista Bot, who explains it (see Tutorial). Everyone gets a round of their own, so it's never taken.
@@ -61,7 +63,12 @@ The first version is built. "Later" lists what isn't yet.
 - **Grading** (asked for by wenish; numbers in `src/shared/grading.ts`): every copy of a card has a condition from 1 to 10 from the moment it's made, and shows it at once as wear: rubbed corners and nicks from 9 down, scratches from 7, a bent corner from 5, a coffee stain from 4, folds from 3, a tear from 2, dirt and tape on a 1. A 10 has nothing. Nobody is told the number.
   - Out of 1000 new cards 5 are a 10, 20 a 9, 60 an 8, 120 a 7, 180 a 6, 200 a 5, 170 a 4, 125 a 3, 80 a 2 and 40 a 1.
   - The grading counter tells the grade for 15, 30, 45 or 90 coins by rarity. It's never lower than the card looks, and can be higher: 12% of the time for a 1, up to 28% for a 9. Each grade more after the first has a 35% chance, so a 1 becomes a 10 once in 37,000 times. The card then looks like its new grade.
-  - Ten lamps light up one by one to tell it, first up to what the card looked like, then maybe on.
+  - **The grading machine** (asked for by wenish, to be as satisfying as opening a pack) is an owl made of metal. Your card falls into its head and lands behind the window in its belly. A lens goes over every corner, a line of light sweeps up and down, and the owl's eyes follow. A shutter comes down, a stamp thumps, and a sealed envelope slides out and flies up to you.
+  - **The envelope:** a click breaks the seal, the flap opens and the card slides out. A swipe rips the envelope exactly where you swiped, like a booster. Space clicks for you.
+  - Then ten lamps light up one by one to tell the grade, first up to what the card looked like, then maybe on. An 8 or better gets rays and sparks, a 10 a rain of gold. A click skips the machine, and another one the lamps. The grade is saved before any of it starts, so nothing is lost if you leave.
+
+![A card in the grading machine, its envelope, and a 10](Documentation/ArtDirection/images/grading-machine.webp)
+
   - **A grade is forever.** Nothing wears cards out, graded or not, and a graded card can't be graded again. It stands in a clear case with its number on top, also after it's sold.
   - Energy cards are graded like all others (asked for by wenish), the commons too. Only copies you own can be, not the ones the café lends.
   - A grade multiplies the cashier's prices: ×0.5, 0.6, 0.7, 0.9, 1.1, 1.4, 1.8, 2.5, 4 and 10 from 1 to 10. Grading pays on average from about 8 up. Below that it's a gamble. A whole booster, with only the right cards graded, still sells for less than it costs; a test checks it.
@@ -72,7 +79,15 @@ The first version is built. "Later" lists what isn't yet.
 - **Stamp card:** each finished match is a stamp, won or lost, and 5 are a free booster.
 - A match pays only who stays until the end and made at least 3 plays or moves. Leaving pays nothing.
 - Bots play a starter deck against decks with up to 2 rares, and a full one (`buildDeck`) against better ones, with random cards of all centuries.
-- Coins can't be bought with money, and cards only change hands through the cashier.
+- Coins can't be bought with money. Cards change hands through the cashier and in trades, coins never do.
+
+**Trading** (asked for by wenish): two guests swap cards, up to 6 each. The rules both sides share are in `src/shared/trading.ts`.
+- **Asking:** the other one gets a note at the top of the screen with "Trade" and "Not now" and has 20 seconds. Asking someone who already asked you is a yes. After a no you can't ask the same guest again for 30 seconds. Nobody can be asked at a table, with a booster in their hands or before they have their starter deck.
+- **Offering:** your spare cards are on the left (below on phones), the rarest and best kept first, and both offers on the right. A tap puts a card in or takes it back. Point at a card, or hold a finger on it, to see it large, in its real condition, with how many you have. Cards your decks need aren't offered to you. The chat stays open.
+- **Agreeing:** the cards change hands when both have agreed to the same offers. Any change takes back both agreements, and for 1.2 seconds after one nobody can agree, so nothing can be swapped out at the last moment. With only one side giving, the button says so: "Give it away for nothing" and "Take the present".
+- **No card can be doubled or lost,** whatever happens. An offer is only a note: the cards stay with their owner until `swapCards()` in `src/profiles.ts` checks both offers once more against what's saved and moves everything in one database transaction. After a crash either all of it happened or none of it. Whoever leaves, sits down, loses the connection or logs in ends the trade, and nothing has changed. `test/trading.test.ts` kills a server in the middle of a swap to prove it.
+
+![Two guests trade](Documentation/ArtDirection/images/trading.webp)
 
 **Accounts** (asked for by endel): everyone starts as a guest, whose collection is kept in this browser. "Log in" at the top creates an account from it, with a name and a password, which works on any device. Only you see that name: in the café you keep your dessert name. No email is asked for, so a lost password can't be reset. Logging in to another account leaves the guest's collection in the browser until you log out.
 
@@ -198,9 +213,11 @@ Vitrix has an eighth card too, **Dying Starlight** (asked for by wenish): an exp
 - An Action isn't a Trick: On Trick doesn't fire and Null Signal can't stop it. Paying Power for one does fire On Recycle on your other monsters. Using one doesn't exhaust anybody unless its price says so.
 - In code: `action` on a card in `cards.ts`, its effect in `ACTIONS` and what else it needs in `ACTION_NEEDS` in `rules.ts`. `usesOf()` lists every way to use one, for the client, the bot and automatic passes.
 
-**The 7th century** (asked for by wenish as "Set 7, Ninjas and Samurais in Space") is 46 cards: warriors, small animals in training and creatures from Asian myths. 10 per planet (5 commons, 3 uncommons, 2 rares; 5 or 6 of them monsters), a second picture of each planet's flagship, and a sword and a bolt of lightning for everyone.
+**The 7th century** (asked for by wenish as "Set 7, Ninjas and Samurais in Space") is 50 cards: warriors, small animals in training and creatures from Asian myths. 10 per planet (5 commons, 3 uncommons, 2 rares; 5 or 6 of them monsters), a second picture of each planet's flagship, a Mofu for each planet, and a sword and a bolt of lightning for everyone.
 
-![All 46 cards of the 7th century](Documentation/ArtDirection/images/century-7-cards.webp)
+![The 7th century without its Mofus](Documentation/ArtDirection/images/century-7-cards.webp)
+
+![The four Mofus](Documentation/ArtDirection/images/century-7-mofus.webp)
 
 *Cindra*
 
@@ -262,6 +279,15 @@ Vitrix has an eighth card too, **Dying Starlight** (asked for by wenish): an exp
 | Final Bow, rare | Showdown Trick | 2 | 2 |  | Destroy 1 of your monsters, then the strongest enemy with as much Power or less. |
 | Gasha, the Hollow Shogun, rare | Monster | 10 | 3 | 9 | On Play: Give all enemies Weaken 2. Showdown Action, 2 energy + 1 Nocthra Power: Give the strongest enemy there Weaken 2. |
 
+*Mofus*
+
+| Card | Type | Energy | Power cost | Power | Text or Action |
+|---|---|---|---|---|---|
+| Hinoko, the Ember Mofu, super rare, Cindra | Monster | 2 |  | 2 | Ambush. On Kill: Give this monster Boost 2. |
+| Koyuki, the Frost Mofu, super rare, Vitrix | Monster | 2 |  | 2 | On Trick: Give this monster Armor 1. |
+| Wakaba, the Meadow Mofu, super rare, Mosshara | Monster | 2 |  | 1 | On Capture: Put 1 new copy of this monster in your dock. |
+| Kage, the Dusk Mofu, super rare, Nocthra | Monster | 2 |  | 2 | On Death: Give all enemies on its moon Weaken 1. |
+
 *Café*
 
 | Card | Type | Energy | Power cost | Power | Text or Action |
@@ -278,6 +304,7 @@ Vitrix has an eighth card too, **Dying Starlight** (asked for by wenish): an exp
 - **Alternate pictures:** each flagship is also a super rare with a model, a painting and a world of its own (`altOf` on the card, made by `alternate()`, so cost, Power and effects are always the same). In a deck both count as one card: at most 2 together (`copiesOf()`). In the collection they're two. Effects are found with `baseOf()`.
 - **Horizon's Edge** (super rare Gear, 9 energy, no Power, any deck): +4 Power, and On Attack it destroys all enemies there, before the clash and whatever Shield or Armor they have. Every attack takes the moon. You give up a turn for it, and it's lost with whoever wears it, so the answer is to get rid of them first. Bots don't see what it's for. One taught to equip it and attack at once won 67% of the 360 games in which it played it, and about as many with two copies in its deck as with two Kettle Hounds. With only the strongest enemy destroyed it was no better than any big card.
 - **Thunder Bolt** (super rare Showdown Trick, 5 energy, no Power, any deck): destroy 1 enemy, whatever Shield or Armor it has. On a moon it finds anyone, in its dock Stealth protects. It says what it does and does it for a fair price: with two copies a bot won about as often as with two Kettle Hounds (54.7% and 54.0% of 432 games). For 6 or 7 energy it was a little behind them.
+- **Mofus** (asked for by wenish: one super rare for exactly 2 energy per planet) are small, round and fluffy, from Japanese "mofu mofu", and the cute side of the super rares. Each does in small what its planet does, costs no Power, and is playable on the first turn. Won with two copies in the deck, bot against bot, 108 games each: Hinoko 62%, Koyuki 55%, Wakaba 61%, Kage 58%, next to 56% for two Kettle Hounds. That's good for its cost but no must, about ±9 of it is chance. Bots never have them.
 - **Colors:** Cindra attacks and deals damage. Vitrix steps aside, draws and dazes. Mosshara stands together, with Armor and Boosts. Nocthra weakens, and uses who it lost.
 - **Where they come from:** planet boosters, at the same odds as before, and the cashier's single cards. Starter decks stay as they were.
 - **Balance**, bot against bot with all seven centuries: Cindra 51%, Vitrix 50%, Mosshara 50%, Nocthra 50% of 940 games per pair of decks. All 40 are between +1.9 (Midori) and -2.3 (Final Bow) in the last run, about ±1.5 of which is chance. Bots hardly ever play Flare Naginata and Bonsai Armor, and don't use Stealth to wait for a better moment, so their numbers say little about those: watch them with real players.
@@ -670,6 +697,20 @@ Also in: bot, rematch button (the other player starts) and a 3-second finisher. 
 
 ![Thunder Bolt lands](Documentation/ArtDirection/images/century-7-thunder.webp)
 
+**Every Trick and Gear** (asked for by wenish) has an effect on the table as it takes effect, made of what its planet is made of: flames, ice, leaves or stars. The rarer the card, the more there is to see:
+- **Common:** one short gesture of about half a second that shows what the card does, as a shot, rain, plates closing or arrows going up.
+- **Uncommon:** two beats. The planet's sign draws itself on the table, the thing on the card appears, and the gesture follows, larger and with a small shake.
+- **Rare:** a small scene of its own. Total Eclipse hangs a black sun over a dark table, Shell Game shuffles three barrels, Grand Finale fires rockets from your side.
+- **Super rare:** about two seconds that light up the whole table. Dark Space Lotus opens on a golden mandala, Dose of Insanity turns the table into a spiral, and Horizon's Edge falls from the sky.
+- **Gear** comes down, clicks on and turns into light. The rare ones flare up again when their wearer attacks.
+- Showdown Tricks show theirs as they leave the chain, not when they're played, and those that fizzle show nothing. The effects never hold up the game or cover its numbers. For people whose system asks for less motion they are only a sign of light that comes and goes.
+
+![Rare Tricks and Gear take effect](Documentation/ArtDirection/images/spells.webp)
+
+**What's in the enemy's hand** (asked for by wenish): their cards hang from the top of the screen beside their name, as a fan of backs with the number on it. Cards they draw fly in from their deck, and cards they play fly out to the table. Spectators see it for who's on top.
+
+**The play log** (asked for by wenish) is a small list at the right with what was played in this match, the latest on top: a round look at the card and its name, in the color of who played it. A card before the name is a card played, an arrow an Action, and a name that's crossed out lost its target. Point at one, or tap it, to read the card, with who played it, in which round and on whom. It's in the room's state (`plays`), so it's still there after a reload and for spectators.
+
 **Damage feedback** (asked for by endel), all on the client and stronger for bigger hits:
 - In a clash both sides lean back, dash and touch as the damage lands. A short hit stop holds that moment.
 - Whoever is hit flashes white, is knocked back and trembles, with sparks and a ring of light. Its Power number, the moon and its label, the monsters around it, the café mugs and the camera shake along.
@@ -679,8 +720,7 @@ Also in: bot, rematch button (the other player starts) and a 3-second finisher. 
 ## Later, in order
 1. ELO, shown with each guest's name in the café. Bot games don't change it.
 2. More super rares: something to collect once everything else is complete. The flagships' second pictures were the first that are only cosmetic.
-3. Trading table: both players confirm.
-4. Team tables, 2v2 to 4v4, with teams acting together.
+3. Team tables, 2v2 to 4v4, with teams acting together.
 
 ## Interface rules
 Asked for by wenish:
@@ -754,5 +794,9 @@ Asked for by wenish:
 | Tsurumi (super rare) | the moon behind her, wings of feathers, and the light her blades leave in the air | two crossed cuts that flash, and slivers of plasma flying past you |
 | Midori (super rare) | awake, with a storm in the antlers that lights the clouds from within | scales of jade, with lightning jumping along the gaps |
 | Gasha (super rare) | space goes round and into the star in his hands, until a beam comes out. Its lines are violet, with the horns of a helmet in the corners | lines of force that bend into the star, and shards |
+| Hinoko, the Ember Mofu (super rare) | a bed of coals that glow up and die down, with embers rising | small flames |
+| Koyuki, the Frost Mofu (super rare) | northern lights over snowy hills with firs, in falling snow | snow crystals and frost |
+| Wakaba, the Meadow Mofu (super rare) | a meadow at night with fireflies and dandelion seeds under a crescent moon | clover |
+| Kage, the Dusk Mofu (super rare) | an alley of paper lanterns as it gets dark | waves |
 | Horizon's Edge (super rare) | a black hole bends the sky around the blade, and the blade has cut the sky open. Its frame is a thin orbit with small worlds on it, bent where the cut leaves the card | rings crowding towards the hole, and broken glass along the cut, each piece a prism |
 | Thunder Bolt (super rare) | the drums of a thunder god under their cloud, and the storm they called goes on behind them, lit from within by its lightning | the branches lightning burns into glass, with a charge running out along them |

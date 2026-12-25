@@ -462,6 +462,13 @@ export function createCardArt(app: Application) {
       return texture;
     },
     gearSlip,
+    /** What a card shows, in a square `size` wide around its middle, to be cut round. */
+    window(id: string, size: number): Sprite {
+      if (hasFoil(id)) { return new Sprite({ texture: subjectOf(id).figure, anchor: 0.5, width: size * 1.3, height: size * 1.3 }); }
+      const picture = new Sprite({ texture: cardTexture(id), scale: size / 190 });
+      picture.position.set((-CARD_WIDTH / 2) * picture.scale.x, -125 * picture.scale.x);
+      return picture;
+    },
     /** What stands in the window of a rare card, alone. It's square, and `FIGURE` says where it is on the card. */
     figure: (id: string): Texture => subjectOf(id).figure,
     /** Waits until the paintings of these cards are there. */

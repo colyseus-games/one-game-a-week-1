@@ -68,11 +68,11 @@ describe("7th century", () => {
     rich();
   };
 
-  it("is 46 cards: 40 with a planet, a second picture of each planet's flagship, and a sword and a bolt for everyone", () => {
-    assert.strictEqual(SET.length, 46);
+  it("is 50 cards: 40 with a planet, a second picture of each planet's flagship, a Mofu for each, and a sword and a bolt for everyone", () => {
+    assert.strictEqual(SET.length, 50);
     assert.deepStrictEqual(SET.filter(({ planet }) => !planet).map(({ id, type, rarity }) => [id, type, rarity]), [["cafe-sword", "gear", "super"], ["cafe-thunder", "trick", "super"]]);
     for (const planet of PLANET_IDS) {
-      const cards = SET.filter((card) => card.planet === planet && !card.altOf);
+      const cards = SET.filter((card) => card.planet === planet && !card.altOf && card.rarity !== "super");
       assert.strictEqual(cards.length, 10);
       assert.ok(cards.filter(({ type }) => type === "monster").length >= 5, planet);
       // one is big, and it's a rare
@@ -81,6 +81,43 @@ describe("7th century", () => {
       assert.deepStrictEqual(SET.filter(({ altOf }) => altOf === big[0].id).map(({ rarity }) => rarity), ["super"], planet);
     }
     assert.ok(SET.filter((card) => card.abilities?.stealth && !card.altOf).length <= 8, "only a few have Stealth");
+  });
+
+  it("has a Mofu per planet: a super rare for exactly 2 energy that boosters hold", () => {
+    for (const planet of PLANET_IDS) {
+      const mofu = CARDS[`${planet}-mofu`];
+      assert.deepStrictEqual([mofu.type, mofu.rarity, mofu.cost, totalCost(mofu)], ["monster", "super", 2, 2], planet);
+      assert.ok(boosterPool(planet, "super").includes(mofu) && !boosterPool(PLANET_IDS.find((id) => id !== planet), "super").includes(mofu));
+    }
+    // Hinoko: Ambush, and every kill makes it stronger for good
+    table();
+    const hinoko = play("cindra-mofu"), prey = put(1, "nocthra-m1", 0);
+    Object.assign(find(prey), { dazed: true });
+    attack(hinoko);
+    passThrough(match);
+    clash(match, 0);
+    assert.strictEqual(find(prey), undefined);
+    assert.strictEqual(power(hinoko), 4);
+    // Koyuki: a Trick of yours is another plate on its coat
+    table("vitrix", "nocthra");
+    const koyuki = put(0, "vitrix-mofu", DOCK), other = put(0, "vitrix-m1", DOCK);
+    const trick = Object.values(CARDS).find((card) => card.type === "trick" && card.planet === "vitrix" && card.aim === "ally" && !card.showdown);
+    play(trick.id, { monster: other });
+    assert.strictEqual(find(koyuki).armor, 1, trick.id);
+    // Wakaba: one more of it for a new moon, and none for a moon that's yours already
+    table("mosshara", "nocthra");
+    const wakaba = put(0, "mosshara-mofu", DOCK);
+    attack(wakaba, 1);
+    finishTurn(match);
+    assert.deepStrictEqual(docked(), ["mosshara-mofu"]);
+    // Kage: whoever stands there with it comes out weaker
+    table("cindra", "nocthra");
+    const kage = put(1, "nocthra-mofu", 0), strong = put(0, "cindra-m6", DOCK), was = power(strong);
+    attack(strong);
+    passThrough(match);
+    clash(match, 0);
+    assert.strictEqual(find(kage), undefined);
+    assert.strictEqual(power(strong), was - 1);
   });
 
   it("keeps an alternate picture the same card in everything but its looks", () => {

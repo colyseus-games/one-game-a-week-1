@@ -3,13 +3,14 @@ import { Room, matchMaker, type Client } from "colyseus";
 import type { CafeRoom } from "./CafeRoom.js";
 import { GuestState, LitterState, createLobbyState, type LobbyState } from "./schema/LobbyState.js";
 import { AccountError, discordName, loadProfile, login, logout, playerOf, register, signInWithDiscord, updateProfile } from "../profiles.js";
-import { DECK_MAX, addCopy, boosterPrice, buyPrice, finishStep, isCard, isFree, isPlanet, openBooster, openEnergyBooster, sellPrice, sellable, starterDeck, takeCopy, whyNotDeck, type Profile } from "../shared/collection.js";
+import { DECK_MAX, addCopy, boosterPrice, buyPrice, finishStep, isCard, isFree, isPlanet, openBooster, openEnergyBooster, sellPrice, sellable, starterDeck, takeCopy, whyNotDeck, type Profile, type Pull } from "../shared/collection.js";
 import { GRADING_FEE, gradeAt, newCopy, newId, readWare, wareKey } from "../shared/grading.js";
-import { restock, stock } from "../shop.js";
+import { loadStock, restock, stock } from "../shop.js";
+import { Trades } from "../trades.js";
 import { CARDS } from "../shared/cards.js";
 import { PLANET_PILE } from "../shared/constants.js";
 import { activeSeat } from "../shared/rules.js";
-import { COFFEE, COFFEE_TIMES, CUP_IN_HAND, GUEST_NAMES, LITTER, LITTER_SECONDS, LOBBY_CLIENTS, REACH, ROBOT, SIPS, SIP_SECONDS, SPOUTS, TABLES, atBin, chairSpot, cleanChat, clearSpot, distance, isBrewing, isNameOf, step, uniqueName, writePreview, type Drink, type Walker } from "../shared/lobby.js";
+import { COFFEE, COFFEE_TIMES, CUP_IN_HAND, GUEST_NAMES, LITTER, LITTER_SECONDS, LOBBY_CLIENTS, PRIZE_SECONDS, REACH, ROBOT, SIPS, SIP_SECONDS, SPOUTS, TABLES, atBin, chairSpot, cleanChat, clearSpot, distance, isBrewing, isNameOf, showPull, step, uniqueName, writePreview, type Drink, type Walker } from "../shared/lobby.js";
 
 /** The browser closed or reloaded the page: that guest isn't coming back under the same session. */
 const PAGE_GONE = 1001;
@@ -47,11 +48,24 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
   private cups = new Map<string, { sipAt: number }>();
   /** The cups on the floor, oldest first, and when they fell. */
   private litter: { id: string; at: number }[] = [];
+  /** Until when guests hold up the super rare they pulled. */
+  private prizes = new Map<string, number>();
+  prizeSeconds = PRIZE_SECONDS;
   private littered = 0;
   litterSeconds = LITTER_SECONDS;
   private robot: Walker = { x: ROBOT.x, z: ROBOT.z, dx: 0, dz: 0, goal: null };
   /** Seconds the robot still chews. */
   private chewing = 0;
+  /** The boosters guests are opening, and what's in them. The others only get to see a card once it's turned over. */
+  private opening = new Map<string, { pulls: Pull[]; turned: Set<number> }>();
+  private trades = new Trades({
+    player: (guest) => this.players.get(guest),
+    name: (guest) => this.state.guests.get(guest)?.name ?? "Someone",
+    free: (guest) => { const g = this.state.guests.get(guest); return !!g && g.table === -1 && !g.away && !g.pack && !this.atDoor.has(guest); },
+    send: (guest, type, data) => this.clients.getById(guest)?.send(type, data),
+    show: (guest, trading) => { const g = this.state.guests.get(guest); if (g) { g.trading = trading; } },
+    refresh: (guest) => { const client = this.clients.getById(guest); if (client) { this.sendProfile(client); } },
+  });
   /** Sitting down waits for the matchmaker, so guests are served one at a time. */
   private queue: Promise<void> = Promise.resolve();
 
@@ -74,6 +88,7 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
         const guest = this.state.guests.get(client.sessionId);
         if (!guest || guest.table !== -1 || guest.away) { return; }
         if (isBrewing(guest.coffee)) { client.send("refused", { ticket, reason: "Your coffee is almost ready" }); return; }
+        this.putAway(client.sessionId, guest);
         try {
           client.send("seat", { ticket, reservation: await this.seat(client.sessionId, guest, table) });
         } catch {
@@ -89,6 +104,7 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
         if (!guest || guest.table !== -1 || guest.away) { return; }
         const { ticket, advanced } = data ?? {};
         if (isBrewing(guest.coffee)) { client.send("refused", { ticket, reason: "Your coffee is almost ready" }); return; }
+        this.putAway(client.sessionId, guest);
         guest.away = true;
         try {
           client.send("seat", { ticket, reservation: await matchMaker.create(advanced === true ? "tactics" : "lesson", { name: guest.name, player: this.players.get(client.sessionId) }) });
@@ -104,6 +120,7 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
         const guest = this.state.guests.get(client.sessionId);
         if (!guest || guest.table !== -1 || guest.away) { return; }
         const { ticket, table } = data ?? {};
+        this.putAway(client.sessionId, guest);
         try {
           client.send("seat", { ticket, reservation: await this.watch(table) });
         } catch {
@@ -215,12 +232,47 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
         finishStep(profile, "booster");
       });
     },
+    /** Has their booster in their hands: from here on it's for the others to watch, and changes nothing about the cards. */
+    holdPack: (client: Client, data: any) => {
+      const guest = this.state.guests.get(client.sessionId);
+      const { unopened } = guest ? loadProfile(this.players.get(client.sessionId)) : {};
+      if (!unopened || unopened.id !== data?.id || guest.table !== -1 || guest.away) { return; }
+      this.trades.leave(client.sessionId);
+      this.finishPack(client.sessionId, guest);
+      this.opening.set(client.sessionId, { pulls: unopened.pulls, turned: new Set() });
+      guest.pack = unopened.planet;
+    },
+    ripPack: (client: Client) => {
+      const guest = this.state.guests.get(client.sessionId);
+      if (guest && this.opening.has(client.sessionId)) { guest.ripped = true; }
+    },
+    /** One of its cards is turned over, by its place in the booster. */
+    turnCard: (client: Client, data: any) => {
+      const guest = this.state.guests.get(client.sessionId);
+      const booster = this.opening.get(client.sessionId);
+      const index = data?.index, pull = booster && Number.isInteger(index) ? booster.pulls[index] : null;
+      if (!guest?.ripped || !pull || booster.turned.has(index)) { return; }
+      booster.turned.add(index);
+      guest.pulled.push(showPull(pull));
+      if (CARDS[pull.card].rarity === "super") { guest.prize = showPull(pull); this.prizes.delete(client.sessionId); }
+    },
+    putPackAway: (client: Client) => {
+      const guest = this.state.guests.get(client.sessionId);
+      if (guest) { this.finishPack(client.sessionId, guest); }
+    },
     /** All cards of a booster are turned over. */
     opened: (client: Client, data: any) => {
       this.change(client, (profile) => {
         if (profile.unopened?.id === data?.id) { profile.unopened = null; }
       });
     },
+    /** Asks the guest of that session to trade cards. They answer with "tradeAnswer", or by asking back. */
+    tradeAsk: (client: Client, data: any) => this.trades.ask(client.sessionId, data?.guest, Date.now()),
+    tradeAnswer: (client: Client, data: any) => this.trades.answer(client.sessionId, data?.guest, data?.yes === true, Date.now()),
+    /** All cards this side puts in. */
+    tradeOffer: (client: Client, data: any) => this.trades.offer(client.sessionId, data?.cards, Date.now()),
+    tradeReady: (client: Client, data: any) => this.trades.ready(client.sessionId, data, Date.now()),
+    tradeLeave: (client: Client) => this.trades.leave(client.sessionId),
     /** Buys one of the cards that players sold, by its `wareKey`. */
     buy: (client: Client, data: any) => {
       const key = data?.ware;
@@ -347,16 +399,45 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
     if (walker) { Object.assign(walker, { dx: 0, dz: 0, goal: null }); }
     const guest = this.state.guests.get(client.sessionId);
     if (guest) { guest.typing = false; }
+    this.trades.leave(client.sessionId, `${guest?.name ?? "The other guest"} lost the connection`);
     if (code !== PAGE_GONE) { this.allowReconnection(client, RECONNECT_SECONDS).catch(() => {}); }
   }
 
+  /** Tells them what they have: something can have changed while they were gone. */
+  onReconnect(client: Client) { this.sendProfile(client); }
+
   onLeave(client: Client) {
+    this.trades.forget(client.sessionId, `${this.state.guests.get(client.sessionId)?.name ?? "The other guest"} left`);
+    this.opening.delete(client.sessionId);
+    this.prizes.delete(client.sessionId);
     this.walkers.delete(client.sessionId);
     this.cups.delete(client.sessionId);
     this.chatted.delete(client.sessionId);
     this.players.delete(client.sessionId);
     this.desserts.delete(client.sessionId);
     this.state.guests.delete(client.sessionId);
+  }
+
+  /** The booster is gone from their hands. A super rare from it is held up for a while longer. */
+  private finishPack(sessionId: string, guest: GuestState) {
+    this.opening.delete(sessionId);
+    Object.assign(guest, { pack: "", ripped: false });
+    guest.pulled.clear();
+    if (!guest.prize || this.prizes.has(sessionId)) { return; }
+    const until = Date.now() + this.prizeSeconds * 1000;
+    this.prizes.set(sessionId, until);
+    this.clock.setTimeout(() => {
+      // another one can have come within that time
+      if (this.prizes.get(sessionId) === until) { this.prizes.delete(sessionId); guest.prize = ""; }
+    }, this.prizeSeconds * 1000);
+  }
+
+  /** Ends what a guest does with cards on the floor. Nothing gets lost: a booster stays `unopened` until it's through. */
+  private putAway(sessionId: string, guest: GuestState) {
+    this.trades.leave(sessionId);
+    this.finishPack(sessionId, guest);
+    this.prizes.delete(sessionId);
+    guest.prize = "";
   }
 
   /** What the cashier has, which guests of other floors change too. */
@@ -380,7 +461,7 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
         if (reason) { throw reason; } // nothing gets saved
       });
     } catch (e) {
-      if (e !== reason) { throw e; }
+      if (e !== reason || !reason) { loadStock(); throw e; } // it wasn't saved, so the shelf is as it was
     }
     if (reason) { client.send("denied", reason); }
     this.sendProfile(client);
@@ -391,6 +472,7 @@ export class LobbyRoom extends Room<{ state: LobbyState }> {
     const id = client.sessionId;
     if (!this.players.has(id) || this.atDoor.has(id)) { return; }
     this.atDoor.add(id);
+    this.trades.leave(id);
     try {
       const { player, key, claimed } = await enter();
       if (this.players.has(id)) { this.players.set(id, player); this.rename(id); }

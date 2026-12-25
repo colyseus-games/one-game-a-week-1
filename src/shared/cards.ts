@@ -591,6 +591,11 @@ alternate("nocthra-shogun");
 seventh(undefined, "sword", "gear", "super", 9, 0, "Horizon's Edge", { power: 4, trigger: "attacking", effect: "Destroy all enemies there." });
 // and the loudest way to say no
 seventh(undefined, "thunder", "trick", "super", 5, 0, "Thunder Bolt", { aim: "enemy", showdown: true, effect: "Destroy 1 enemy." });
+// The Mofus: one ball of fluff per planet, for exactly 2 energy. Super rares, but small enough for any deck of their color
+seventh("cindra", "mofu", "monster", "super", 2, 0, "Hinoko, the Ember Mofu", { power: 2, abilities: { ambush: 1 }, trigger: "killing", effect: "Give this monster {boost:2}." });
+seventh("vitrix", "mofu", "monster", "super", 2, 0, "Koyuki, the Frost Mofu", { power: 2, trigger: "casting", effect: "Give this monster {armor:1}." });
+seventh("mosshara", "mofu", "monster", "super", 2, 0, "Wakaba, the Meadow Mofu", { power: 1, trigger: "capturing", effect: "Put 1 new copy of this monster in your dock." });
+seventh("nocthra", "mofu", "monster", "super", 2, 0, "Kage, the Dusk Mofu", { power: 2, trigger: "destroyed", effect: "Give all enemies on its moon {weaken:1}." });
 
 /**
  * Energy cards, four per planet: a common, an uncommon, a rare and a super rare. As in Riftbound they all do the same,

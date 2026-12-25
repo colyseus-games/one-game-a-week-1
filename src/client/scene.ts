@@ -14,6 +14,8 @@ import { createLobby } from "./lobby.js";
 import { build, bareTree, buildModel, loadModels, paint, skullet, type Part } from "./models.js";
 import { createSevering } from "./severing.js";
 import { createShips, type Outlook } from "./ships.js";
+import type { Cast, Look } from "./spellLooks.js";
+import { createSpells } from "./spells.js";
 import { audio } from "./sound.js";
 import { createSwarm } from "./swarm.js";
 import { createThunder } from "./thunder.js";
@@ -282,6 +284,9 @@ export async function createScene() {
   const denial = createDenial(world, burst, ripple, quake);
   const severing = createSevering(world, burst, ripple, quake);
   const thunder = createThunder(world, burst, ripple, quake, MOTION < 1);
+  const spells = createSpells({ world, quake, foot: (id) => standing(id)?.node.position ?? null, tall: (id) => standing(id)?.height ?? 0.42 }, {
+    moons: MOON_X.map((x) => new Vector3(x, 0, 0)), dock: (near) => new Vector3(0, 0, near * 1.02), deck: (near) => new Vector3(near * 1.35, 0, near * 0.95), energy: (near) => new Vector3(near * -1.7, 0, near * 1.02),
+  }, MOTION < 1);
   /** Also those that are gone from the match, but haven't burst yet. */
   const standing = (id: number) => pieces.get(id) ?? dying.find(({ monster }) => monster.id === id);
   const chestOf = (id: number) => {
@@ -423,6 +428,7 @@ export async function createScene() {
       denial.stop();
       severing.stop();
       thunder.stop();
+      spells.stop();
       pieces.clear();
       dying.length = 0;
     },
@@ -529,7 +535,7 @@ export async function createScene() {
 
     lunge(match: Match, moon: number) {
       audio.play("attack", { delay: 0.1 });
-      for (const m of match.monsters) { if (m.zone === moon && pieces.has(m.id)) { pieces.get(m.id).lunge = 0; } }
+      for (const m of match.monsters) { if (m.zone === moon && pieces.has(m.id)) { pieces.get(m.id).lunge = 0; if (m.gear) { spells.attack(m.gear, m.id, -near(m.owner)); } } }
     },
 
     /** One monster strikes at once, without leaning back first. */
@@ -607,6 +613,15 @@ export async function createScene() {
     /** Thunder Bolt: the table goes dark, light runs together on this monster, and `land` is called as the lightning hits it. */
     thunder(id: number, land: () => void) { thunder.start(id, () => chestOf(id), land); },
 
+    /** A Trick or Gear takes effect: what it looks like, and whom it's about. It starts `later` seconds from now. */
+    spell(look: Look, cast: Cast, later = 0) {
+      if (look.elsewhere) { return; }
+      const chime = ([null, "revealUncommon", "revealRare", "revealSuper"] as const)[look.tier - 1];
+      if (chime) { audio.play(chime, { volume: 0.6, delay: later }); }
+      if (look.kind === "gear") { audio.play("gradeCase", { volume: 0.5, delay: later + 0.25 }); }
+      spells.play(look, cast, near(cast.seat), later);
+    },
+
     /** Horizon's Edge: a black hole opens behind these monsters, and `land` is called as a cut of light goes through them all. */
     sever(ids: number[], land: () => void) {
       severing.start(ids, () => {
@@ -669,6 +684,7 @@ export async function createScene() {
       denial.update(slow);
       severing.update(slow);
       thunder.update(dt); // it keeps moving while what it hits stands still
+      spells.update(dt);
       for (const [id, piece] of pieces) {
         if (id !== held) {
           piece.node.position.addScaledVector(piece.target.subtract(piece.node.position, scratch), ease(9));

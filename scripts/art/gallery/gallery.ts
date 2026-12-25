@@ -4,6 +4,10 @@
  * says what to look for.
  *   ?view=table     a match in progress, from the gameplay camera. `ids` are the monsters, first half yours
  *                   `fx` plays an effect (hit, block, capture, defeat, starlight, swarm, deny, sever, thunder, finisher), seen `after` seconds later
+ *   ?view=spell     the effect of a Trick or Gear, `id`, `at` seconds after it's played, in the match from the gameplay camera. `ids` and `zones` as above,
+ *                   `target` is the monster it's aimed at (1 to 6), `moon` its moon, `by` who plays it (0 is the near side). With several times in `at`,
+ *                   `later(n)` in the page goes on to the n-th: `node scripts/art/gallery/spells.mjs` makes sheets of many
+ *   ?view=shapes    everything the effects are made of (`src/client/spellShapes.ts`), `across` in a row
  *   ?view=cards     cards at the size `scale` (0.42 is the hand, 1.6 the largest). With `worn=<monster>` Gear is shown as on whoever wears it
  *   ?view=symbols   the signs of the centuries, large and as small as they get on cards
  *   ?view=showcase  creatures in rows, `across` in each, as if on a plinth. `turn` in degrees (one, or one for each), `up` how high the camera is
@@ -14,7 +18,7 @@
  *                   turns the next card), and the picture is taken `after` that many seconds. `forward()` in the page goes on from there
  * `ids=monsters`, `gear` or `all` stands for all of them. Without `view` it's the table.
  */
-import { Container3D, FlatMaterial, Material3D, View3D, type Mesh3D } from "@pixi/3d";
+import { Container3D, FlatMaterial, Material3D, Vector3, View3D, type Mesh3D } from "@pixi/3d";
 import { BloomEffect } from "@pixi/3d/extras";
 import { Graphics } from "pixi.js";
 import { CARDS, CENTURIES } from "../../../src/shared/cards.js";
@@ -26,6 +30,9 @@ import { NEUTRAL, SHOWCASE, light } from "../../../src/client/lights.js";
 import { buildModel } from "../../../src/client/models.js";
 import { createScene } from "../../../src/client/scene.js";
 import { drawSetSymbol } from "../../../src/client/setSymbol.js";
+import { castOf, lookOf } from "../../../src/client/spellLooks.js";
+import { SHAPES, TINTED, trianglesOf, type ShapeId } from "../../../src/client/spellShapes.js";
+import { createStage } from "../../../src/client/spellStage.js";
 import { COLORS, loadFont, sideColor } from "../../../src/client/theme.js";
 
 const query = new URLSearchParams(location.search);
@@ -93,7 +100,7 @@ if (view === "cards") {
   };
   forward(Number(query.get("after") ?? 0.5));
   Object.assign(globalThis, { forward, app });
-} else if (view === "table") {
+} else if (view === "table" || view === "spell") {
   scene.setMode("match");
   const cast = ids.length ? ids : ["vitrix-heron", "cindra-m1", "vitrix-m4", "mosshara-m4", "nocthra-m4", "cindra-m6"];
   // 0 and 1 are the moons, -1 the docks
@@ -123,6 +130,31 @@ if (view === "cards") {
     finisher: () => scene.startFinisher({ ...match, winner: 0, winMoon: 0 }),
   };
   start = effects[query.get("fx") ?? ""] ?? null;
+  if (view === "spell") {
+    const look = lookOf(query.get("id")), { aim } = CARDS[look.card], by = Number(query.get("by") ?? 0), foe = aim.startsWith("enemy") ? 1 - by : by;
+    const target = aim === "table" || aim === "moon" ? undefined : Number(query.get("target") ?? monsters.find((m) => m.owner === foe && m.zone === 0)?.id), moon = aim === "moon" ? Number(query.get("moon") ?? 0) : undefined;
+    const there = look.scope === "fight" || /showdown/.test(CARDS[look.card].effect) ? { ...match, showdown: { moon: 0 } } as Match : match;
+    const hurt = /damage|estroy/.test(CARDS[look.card].effect) ? monsters.filter((m) => m.owner !== by && m.zone === 0) : [];
+    start = () => {
+      const events = hurt.map((m) => ({ type: "damage", monster: m.id, amount: 2 }) as const), cast = castOf(look, { seat: by, monster: target, moon }, [...events], there);
+      scene.spell(look, cast);
+      for (const { monster, amount } of events.slice(0, target !== undefined && look.card !== "cindra-chain" ? 1 : 9)) { scene.hit(monster, amount, false); }
+    };
+  }
+} else if (view === "shapes") {
+  scene.view.visible = false;
+  const stage = new View3D({ autoResize: true, eventMode: "none" }), names = Object.keys(SHAPES) as ShapeId[], across = Number(query.get("across") ?? 16), rows = Math.ceil(names.length / across);
+  app.stage.addChildAt(stage, 0);
+  const show = createStage({ world: stage.root, quake() {}, foot: () => null, tall: () => 0 });
+  show.open(new Vector3(), (s) => names.forEach((id, i) => {
+    s.put(id, 0x9b6bff, 0, 99, ({ node }) => { node.position.set((i % across - (across - 1) / 2) * 1.25, ((rows - 1) / 2 - Math.floor(i / across)) * 1.25, 0); node.rotation.set(0.4, Number(query.get("turn") ?? 0.35), 0); node.scale = id.startsWith("seal") || ["mandala", "spiral", "wall", "corona", "crescent", "net", "disc"].includes(id) ? 0.5 : id === "bow" ? 0.8 : 1; });
+  }));
+  show.update(0.01);
+  console.info(names.map((id) => `${id} ${trianglesOf(id).positions.length / 9}${TINTED.has(id) ? " tinted" : ""}`).join(", "));
+  const tall = Math.max(rows * 1.3, (across * 1.27 * app.screen.height) / app.screen.width);
+  stage.camera.fov = 20;
+  stage.camera.position.set(0, 0, tall / 2 / Math.tan((10 * Math.PI) / 180));
+  stage.camera.lookAt({ x: 0, y: 0, z: 0 });
 } else if (view === "showcase" || view === "sheet") {
   scene.view.visible = false;
   const sheet = view === "sheet";
@@ -160,7 +192,21 @@ if (view === "cards") {
 }
 
 let time = 0;
-app.ticker.add((ticker) => {
+if (view === "spell") {
+  // in even steps, so it looks the same on every computer
+  const times = (query.get("at") ?? "0.4").split(",").map(Number), step = () => { scene.update(1 / 60, null); time += 1 / 60; };
+  /** Goes on to the n-th of the times, and draws it. */
+  const later = (n: number) => { for (; time < times[n] - 1 / 120;) { step(); } app.render(); };
+  app.ticker.stop();
+  // creatures come from files
+  await new Promise((done) => setTimeout(done, 700));
+  for (let i = 0; i < 240; i++) { step(); }
+  time = 0;
+  start();
+  Object.assign(globalThis, { later, scene });
+  later(0);
+  document.documentElement.dataset.ready = "true";
+} else { app.ticker.add((ticker) => {
   const dt = Math.min(0.1, ticker.deltaMS / 1000);
   time += dt;
   if (view !== "cards" && view !== "showcase") { scene.update(dt, null); }
@@ -170,4 +216,4 @@ app.ticker.add((ticker) => {
     app.ticker.stop();
   }
   if (time > Number(query.get("wait") ?? (start ? 3 : 4))) { document.documentElement.dataset.ready = "true"; }
-});
+}); }

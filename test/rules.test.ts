@@ -88,8 +88,9 @@ describe("rules", () => {
         assert.deepStrictEqual([count("common"), count("uncommon"), count("rare")], [5, 3, 2], planet);
       }
     }
-    for (const { name, century, type, cost, planet, recycle } of Object.values(CARDS)) {
+    for (const { id, name, century, type, cost, planet, recycle } of Object.values(CARDS)) {
       if (type === "energy") { continue; }
+      if (id.endsWith("-mofu")) { assert.deepStrictEqual([cost, recycle, century], [2, undefined, 7], name); continue; } // exactly 2 energy, and nothing else
       if (recycle) { assert.deepStrictEqual(Object.keys(recycle), [planet], name); }
       assert.ok(cost > 0 && (century < 3 || !planet || recycle[planet] > 0), name);
     }

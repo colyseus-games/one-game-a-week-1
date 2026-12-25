@@ -1,9 +1,10 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { NAME_LENGTH, PASSWORD_LENGTH, fitEnergy, freshProfile, isCard, type OwnProfile, type Profile } from "./shared/collection.js";
+import { NAME_LENGTH, PASSWORD_LENGTH, addCopy, fitEnergy, freshProfile, isCard, takeCopy, type OwnProfile, type Profile } from "./shared/collection.js";
 import { newCopy, type Copy } from "./shared/grading.js";
 import { readDiscordTicket } from "./discord.js";
 import { cleanName } from "./shared/lobby.js";
-import { db, loadPlayer, savePlayer } from "./storage.js";
+import { givable, handOver, type Offered, type TradeCard } from "./shared/trading.js";
+import { atomically, db, loadPlayer, savePlayer } from "./storage.js";
 
 /*
  * Everyone has a profile, saved under a player id that never leaves the server. The client holds a secret key:
@@ -61,12 +62,45 @@ export function discordName(player: string): string | null {
   return (discordByPlayer.get(player)?.name as string | undefined) ?? null;
 }
 
-/** Changes a profile and saves it, all at once. Returns what `change` does. */
+/**
+ * Changes a profile and saves it, all at once. Returns what `change` does. When that throws nothing is saved, and
+ * neither is what it did to the cashier's stock.
+ */
 export function updateProfile<T>(player: string, change: (profile: Profile) => T): T {
-  const { account, discord, ...profile } = loadProfile(player);
-  const result = change(profile);
-  savePlayer(player, profile);
-  return result;
+  return atomically(() => {
+    const { account, discord, ...profile } = loadProfile(player);
+    const result = change(profile);
+    savePlayer(player, profile);
+    return result;
+  });
+}
+
+/** One side of a trade: whose cards, and which copies they give away. */
+export interface Trader { player: string; gives: Offered[]; }
+
+/**
+ * Swaps cards between two players, and returns what each of them got. Both profiles are read again, checked and saved in
+ * one transaction, so every card has exactly one owner whenever the server stops. Returns null, with nothing changed,
+ * when one of them can't give all of it anymore.
+ */
+export function swapCards(traders: [Trader, Trader]): [TradeCard[], TradeCard[]] | null {
+  const [a, b] = traders;
+  if (a.player === b.player) { return null; } // one profile saved twice would lose a side
+  return atomically(() => {
+    const profiles = traders.map(({ player }) => {
+      const { account, discord, ...profile } = loadProfile(player);
+      return profile;
+    });
+    if (traders.some(({ gives }, i) => givable(profiles[i], gives).length !== gives.length)) { return null; }
+    const taken = traders.map(({ gives }, i) => gives.map(({ card, id }) => ({ card, copy: takeCopy(profiles[i], card, id) })));
+    const got = profiles.map((profile, i) => taken[1 - i].map(({ card, copy }) => {
+      const own = handOver(copy, profile.copies[card], Math.random);
+      addCopy(profile, card, own);
+      return { card, copy: own };
+    }));
+    traders.forEach(({ player }, i) => savePlayer(player, profiles[i]));
+    return [got[0], got[1]];
+  });
 }
 
 // ---------------------------------------------------------------- accounts

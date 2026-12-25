@@ -54,6 +54,7 @@ describe("CafeRoom", () => {
     assert.deepStrictEqual([...waiting.state.sides[turn].pile], [...room.match.sides[turn].pile].sort((a, b) => a - b), "in order, so nobody learns what flips next");
     assert.deepStrictEqual([...waiting.state.sides[turn].energies], room.match.sides[turn].energies);
     assert.strictEqual(room.match.turn, turn);
+    assert.deepStrictEqual(waiting.state.plays.map(({ seat, card, round, action, lost }: any) => ({ seat, card, round, action, lost })), [{ seat: turn, card: turn === 0 ? "cindra-m1" : "vitrix-m1", round: 1, action: false, lost: false }], "the log has what was played, and not what was refused");
     clients[turn].send("endTurn");
     await until("the turn passes", () => waiting.state.turn === 1 - turn && waiting.state.phase === "playing");
   });

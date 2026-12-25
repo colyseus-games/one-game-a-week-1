@@ -1,5 +1,5 @@
 import { Room, type Client, type Delayed } from "colyseus";
-import { CafeState, ChainState, MonsterState, MoonState, SideState, type Phase } from "./schema/CafeState.js";
+import { CafeState, ChainState, MonsterState, MoonState, PlayState, SideState, type Phase } from "./schema/CafeState.js";
 import { nextAction } from "../shared/bot.js";
 import { discordName, loadProfile, updateProfile } from "../profiles.js";
 import { CARDS, PLANET_IDS, type PlanetId } from "../shared/cards.js";
@@ -215,6 +215,7 @@ export class CafeRoom extends Room<{ state: CafeState }> {
     for (const side of this.state.sides) { side.rematch = false; }
     this.againstBot = this.state.sides.some((side) => side.bot);
     this.actions = [0, 0];
+    this.state.plays.clear();
     this.match = this.deal();
     this.match.sides.forEach(({ planets, energies }, seat) => {
       const side = this.state.sides[seat];
@@ -369,9 +370,24 @@ export class CafeRoom extends Room<{ state: CafeState }> {
     client.send("hand", { seat, cards: side?.hand ?? [], looking: side?.looking ?? [] });
   }
 
+  /** Writes down what was played. The state still has the monsters from before, also those it destroyed. */
+  private log(events: GameEvent[]) {
+    const { plays, monsters } = this.state;
+    for (const event of events) {
+      if (event.type === "play" || event.type === "activate") {
+        const { type, seat, card, look = "" } = event, target = type === "play" ? event.monster : event.target;
+        plays.push(new PlayState({ seat, card, look, round: this.match.round, action: type === "activate", onto: monsters.get(String(target))?.card ?? "" }));
+      } else if (event.type === "resolve" && event.fizzled) {
+        const play = [...plays].reverse().find(({ seat, card, lost }) => seat === event.seat && card === event.card && !lost);
+        if (play) { play.lost = true; }
+      }
+    }
+  }
+
   /** Copies the match into the synchronized state, and tells clients what happened. */
   private publish(events: GameEvent[]) {
     const { match, state } = this;
+    this.log(events);
     state.round = match.round;
     state.turn = match.turn;
     state.first = match.first;

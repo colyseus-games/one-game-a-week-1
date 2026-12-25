@@ -12,6 +12,7 @@ import { drawPack } from "./booster.js";
 import { CARD_HEIGHT, CARD_WIDTH, type CardArt } from "./cardArt.js";
 import { CAFE, light } from "./lights.js";
 import { build, buildModel, eyes, pair, type Part } from "./models.js";
+import { createPackShow, type PackShow, type Pictures } from "./packShow.js";
 import { audio } from "./sound.js";
 import { EARSHOT, OTHERS_STEPS } from "./soundConfig.js";
 import { COLORS, label } from "./theme.js";
@@ -236,6 +237,8 @@ interface Guest {
   name: Text;
   look: string;
   turn: number;
+  /** The booster they're opening, once they did that here. */
+  show: PackShow | null;
   /** 0 to 1, how much it's walking, and where in its stride. */
   gait: number;
   stride: number;
@@ -381,6 +384,14 @@ export function createLobby(view: View3D, floorTexture: Texture) {
       pictures.set(key, entry = { texture, material: new FlatMaterial({ baseColorTexture: texture, alphaMode: "mask" }) });
     }
     return entry.material;
+  };
+  const packPicture = (kind: BoosterKind) => picture(`pack/${kind}`, () => { const g = new Graphics(); drawPack(g, kind); return art.photo(g, 256, 356); });
+  const showPictures: Pictures = {
+    pack: (kind) => { packPicture(kind); return pictures.get(`pack/${kind}`).texture; },
+    async card(card, copy) {
+      await art.ready([card]);
+      return art.photo(art.view(card, copy), CARD_WIDTH + CASE_EDGE * 2, CARD_HEIGHT + CASE_EDGE * 2, 1.5);
+    },
   };
   const wares = new Container3D({ parent: root });
   let shown: { ware: string; node: Container3D; sparks: Container3D | null; spot: typeof WARE_SPOTS[number] }[] = [];
@@ -574,10 +585,11 @@ export function createLobby(view: View3D, floorTexture: Texture) {
     const speech = new Container(), tail = new Graphics();
     tails.addChild(tail);
     speeches.addChild(speech);
-    return { speech, tail, bubbles: [], dots: null, lift: 0, talk: 0, node, body, feet, arm, cup: null, coffee: 0, sips: 0, orderedAt: 0, sipAt: 0, heard: true, mood: calm(), name: note(16), look: name, turn: 0, gait: 0, stride: 0 };
+    return { speech, tail, bubbles: [], dots: null, lift: 0, talk: 0, node, body, feet, arm, cup: null, coffee: 0, sips: 0, orderedAt: 0, sipAt: 0, heard: true, mood: calm(), name: note(16), look: name, turn: 0, show: null, gait: 0, stride: 0 };
   }
   function removeGuest(id: string) {
     const guest = guests.get(id);
+    guest.show?.destroy();
     guest.node.destroy({ children: true });
     guest.name.destroy();
     guest.speech.destroy({ children: true });
@@ -760,7 +772,7 @@ export function createLobby(view: View3D, floorTexture: Texture) {
     let heading = guest.turn;
     if (sitting) { heading = s.chair ? -Math.PI / 2 : Math.PI / 2; } else if (isBrewing(s.coffee)) { heading = Math.PI; } else if (speed > 0.4) { heading = Math.atan2(dx, dz); }
     // whoever just took their cup turns to the room, so everyone sees them drink
-    else if (guest.cup && atCoffee(node.position)) { heading = 0; }
+    else if ((guest.cup && atCoffee(node.position)) || guest.show?.busy()) { heading = 0; }
     const turn = Math.atan2(Math.sin(heading - guest.turn), Math.cos(heading - guest.turn));
     guest.turn += turn * (1 - Math.exp(-12 * dt));
     node.rotation.y = guest.turn;
@@ -781,7 +793,16 @@ export function createLobby(view: View3D, floorTexture: Texture) {
       foot.position.set(0, Math.max(0, swing * side) * 0.08, sitting ? 0.12 : swing * side * 0.12);
     });
     updateCoffee(guest, s);
-    guest.name.text = s.away ? `${s.name}\nin a match` : s.name;
+    if (art && !guest.show && (s.pack || s.prize)) { guest.show = createPackShow(root, body, showPictures); }
+    body.rotation.y = 0;
+    if (guest.show) {
+      const { up, roll, spin } = guest.show.update(s, node.position, dt, labels.visible ? loud(node.position) : 0, id === myId);
+      node.position.y += up;
+      body.rotation.z += roll;
+      body.rotation.y = spin;
+    }
+    const prize = guest.show?.prize();
+    guest.name.text = s.away ? `${s.name}\nin a match` : prize ? `${s.name} pulled\n${CARDS[prize].name}!` : s.pack ? `${s.name}\nopens a booster` : s.trading ? `${s.name}\ntrades cards` : s.name;
     guest.name.style.fill = id === myId ? COLORS.teal : COLORS.text;
     // names would cover the cup under the spout, so they go above the machine
     if (isBrewing(s.coffee)) { place(guest.name, node.position.x, 1.66 + s.coffee * 0.2, -3); } else { place(guest.name, node.position.x, sitting ? 1.4 : 1.18, node.position.z); }
@@ -854,7 +875,7 @@ export function createLobby(view: View3D, floorTexture: Texture) {
       // pairs of each planet's, with an energy booster between them
       const places: [BoosterKind, number[]][] = [...PLANET_IDS.map((id, i): [BoosterKind, number[]] => [id, [-0.24, 0.24].map((x) => [-2.26, -0.94, 0.94, 2.26][i] + x)]), ["energy", [-1.6, 1.6]]];
       for (const [kind, spots] of places) {
-        const pack = picture(`pack/${kind}`, () => { const g = new Graphics(); drawPack(g, kind); return art.photo(g, 256, 356); });
+        const pack = packPicture(kind);
         for (const x of spots) {
           const node = standing(pack, 0.36, 0.5, 2);
           node.position.set(x, SHELVES[2], -4.06);
@@ -877,6 +898,36 @@ export function createLobby(view: View3D, floorTexture: Texture) {
       }
       if (found) { place(wareNote, found.spot.x, found.spot.y + WARE.height, found.spot.z); } else { wareNote.visible = false; }
       return !!found;
+    },
+
+    /** Whether this guest, or you without an id, has the hands free to trade cards. */
+    free(id = myId): boolean { const s = state?.guests.get(id); return !!s && s.table === -1 && !s.away && !s.trading && !s.pack; },
+    /** The guest standing next to you who could trade, or null. */
+    neighbor(): string | null {
+      let best: string | null = null, far = 1.35;
+      for (const [id, { node }] of guests) {
+        const d = distance(node.position, me);
+        if (id !== myId && d < far && this.free(id)) { best = id; far = d; }
+      }
+      return best;
+    },
+    /** The other guest under a screen position, or null. */
+    guestUnder(global: Point): string | null {
+      for (const [id, { node }] of guests) {
+        if (id === myId || !this.free(id)) { continue; }
+        const { x, z } = node.position, middle = view.worldToScreen(scratch.set(x, 0.5, z), screen)?.clone(), top = view.worldToScreen(scratch.set(x, 1, z), screen);
+        if (!middle || !top) { continue; }
+        const tall = Math.abs(top.y - middle.y);
+        if (Math.abs(global.x - middle.x) < Math.max(18, tall * 0.62) && Math.abs(global.y - middle.y) < Math.max(26, tall * 1.1)) { return id; }
+      }
+      return null;
+    },
+    /** Where a note about a guest goes: over their name and what they say, in the interface's units. */
+    overHead(id: string): { x: number; y: number } | null {
+      const guest = guests.get(id);
+      if (!guest?.name.visible) { return null; }
+      const said = guest.speech.visible ? Math.max(0, ...guest.bubbles.map(({ node, height }) => guest.name.y - node.y + height)) : 0;
+      return { x: guest.name.x, y: guest.name.y - Math.max(guest.name.height, said) - 6 };
     },
 
     /** What's under a screen position: something to use, or a spot on the floor. */

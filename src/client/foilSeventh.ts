@@ -24,6 +24,28 @@ vec3 prism(float t) { return rainbow(t + dot(uTilt, vec2(0.9, 0.7))); }
 float seg(vec2 p, vec2 a, vec2 b) { vec2 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0)); }
 `;
 
+/** The Mofus are one family: all four have a border of fluff, and light that strokes their fur the way it lies. */
+const FLUFFY = `
+vec3 goldLines(vec3 c, float edge, float smoothing) {
+  vec2 q = abs(vP);
+  float along = q.x > q.y - 0.38667 ? vP.y : vP.x;
+  float fluff = abs(edge + 0.054 + 0.024 * abs(cos(along * 11.0))) - 0.003;
+  float line = min(abs(edge + 0.026) - 0.007, fluff);
+  float run = atan(vP.y, vP.x) / TAU + dot(uTilt, vec2(0.16, 0.12));
+  float gleam = pow(0.5 + 0.5 * sin(run * TAU * 3.0 - uTime * 0.7), 5.0);
+  vec3 gold = mix(TRIM * 0.66, vec3(1.0, 0.96, 0.86), gleam) + (rainbow(run * 3.0) - 0.4) * 0.14;
+  c *= 1.0 - 0.55 * ramp(-0.1, -0.05, edge);
+  c += TRIM * exp(-max(line, 0.0) * 42.0) * (0.12 + gleam * 0.4);
+  return mix(c, gold, ramp(smoothing, -smoothing * 0.5, line));
+}
+vec3 polish(vec2 p, vec3 color) {
+  // soft and in stripes, as on something you want to touch. The pale face stays as it was painted
+  float light = dot(color, vec3(0.35, 0.45, 0.2)), locks = noise(vec2(atan(p.x, -p.y + 0.1) * 9.0, length(p) * 2.0));
+  float band = pow(0.5 + 0.5 * sin(dot(p, vec2(3.4, 2.8)) + locks * 1.6 + dot(uTilt, vec2(5.0, 4.0)) - uTime * 0.5), 5.0);
+  return mix(TRIM, rainbow(locks * 0.5 + dot(p, vec2(0.6, 0.8)) + dot(uTilt, vec2(0.7, 0.5))), 0.45) * (0.03 + band * 0.30) * ramp(0.75, 0.35, light);
+}
+`;
+
 export const seventhWorlds = (GOLD: string): Record<string, string> => ({
   // Enkai, the Comet Ronin: comets fall past him, each with a tail of fire
   "cindra-ronin": `
@@ -422,6 +444,217 @@ vec3 front() {
     c += mix(vec3(0.96, 0.62, 1.0), prism(h.y), 0.4) * (ramp(0.010, 0.0, d) * 0.8 + exp(-max(d, 0.0) * 40.0) * 0.25) * ramp(0.0, 0.15, z) * ramp(1.0, 0.75, z);
   }
   return c + vec3(0.92, 0.55, 1.0) * motes(at(-0.5), 3.0, vec2(0.05, -0.22), 0.07);
+}
+`,
+
+  // Hinoko, the Ember Mofu: its nest is a bed of coals that breathes
+  "cindra-mofu": `
+#define SUPER
+#define ALIVE 0.85
+const vec3 TRIM = vec3(1.0, 0.70, 0.36);
+${SHINE}
+/** Coals seen at a slant: how far from a crack, and a number for each piece. */
+vec2 coals(vec2 p) {
+  vec2 cell = floor(p), f = fract(p); float near = 9.0, next = 9.0, id = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 o = vec2(x, y), h = hash2(cell + o); float d = length(o + 0.12 + h * 0.76 - f); if (d < near) { next = near; near = d; id = h.x; } else if (d < next) { next = d; } }
+  return vec2(next - near, id);
+}
+vec3 scene() {
+  // smoke over the fire, lit from below
+  vec2 far = at(4.4);
+  float smoke = fbm(vec2(far.x * 1.2 + sin(uTime * 0.1) * 0.3, far.y * 1.5 + uTime * 0.10));
+  vec3 c = mix(vec3(0.07, 0.02, 0.08), vec3(0.50, 0.10, 0.09), ramp(0.35, 0.8, smoke) * ramp(-1.6, 0.5, far.y));
+  // tongues of fire behind it, slow ones
+  for (int i = 0; i < 4; i++) {
+    float n = float(i); vec2 q = at(3.6 - n * 0.6);
+    float lick = fbm(vec2(q.x * (2.0 + n * 0.4) + n * 5.1, q.y * 1.1 + uTime * (0.22 + n * 0.05))), high = q.y + 0.62 - n * 0.16 + (lick - 0.5) * 2.0;
+    vec3 fire = mix(vec3(0.72, 0.10, 0.06), vec3(1.0, 0.55, 0.16), ramp(0.0, 0.7, high));
+    c = mix(c, fire, ramp(-0.05, 0.25, high) * 0.42);
+    c += vec3(1.0, 0.66, 0.26) * motes(q + n * 2.7, 4.2, vec2(0.10 * sin(n * 2.0), -0.42), 0.10) * 0.8;
+  }
+  // the coals: rows that come closer, each piece glowing up and dying down by itself
+  vec2 g = at(1.5); float down = g.y + 0.02;
+  if (down > 0.0) {
+    vec2 bed = coals(vec2(g.x / (down + 0.40) * 3.4, 4.6 / (down + 0.40)));
+    float breath = 0.5 + 0.5 * sin(uTime * (0.5 + bed.y * 0.7) + bed.y * 40.0);
+    vec3 coal = mix(vec3(0.20, 0.04, 0.07), vec3(1.0, 0.46, 0.14), breath * breath);
+    coal += mix(vec3(1.0, 0.36, 0.08), vec3(1.0, 0.86, 0.46), breath) * ramp(0.20, 0.0, bed.x) * (0.55 + 0.45 * breath);
+    c = mix(c, coal * ramp(1.15, 0.30, down), ramp(0.0, 0.16, down) * 0.92);
+  }
+  return c + vec3(1.0, 0.42, 0.14) * exp(-abs(g.y) * 5.0) * 0.30;
+}
+vec3 foil(vec2 p) {
+  // little flames in rows, one lights the next
+  vec2 q = vec2(p.x * 4.2, p.y * 3.4); float row = floor(q.y); q.x += 0.5 * mod(row, 2.0);
+  vec2 f = vec2(fract(q.x) - 0.5, fract(q.y)); float h = hash(vec2(floor(q.x), row));
+  f.x += 0.10 * sin(f.y * 5.0 + uTime * 0.8 + h * TAU) * (1.0 - f.y);
+  float wide = 0.34 * sqrt(max(f.y, 0.0)) * ramp(1.0, 0.72, f.y), d = abs(f.x) - wide, inner = abs(f.x) - wide * 0.45 + ramp(0.45, 0.25, f.y);
+  float lines = ramp(0.045, 0.0, abs(d)) * ramp(0.02, 0.12, f.y) + ramp(0.03, -0.03, inner) * 0.55;
+  float lit = pow(0.5 + 0.5 * sin(dot(p, vec2(1.8, 2.6)) + h * 1.5 + dot(uTilt, vec2(4.6, 3.6)) + uTime * 0.4), 5.0);
+  vec3 colors = prism(p.y * 0.3 + h * 0.25);
+  return mix(vec3(1.0, 0.52, 0.20), colors, 0.45) * lines * (0.05 + lit * 0.62) + mix(vec3(1.0, 0.82, 0.5), colors, 0.4) * (sweep(p, vec2(0.7, 0.55), 5.5) * 0.32 + glitter(p, 22.0) * 0.8 + sparks(p, 3.4) * 1.1);
+}
+${FLUFFY}vec3 front() {
+  // embers, near and far
+  return vec3(1.0, 0.58, 0.20) * (motes(at(-0.40), 3.4, vec2(0.10, -0.50), 0.08) + motes(at(-0.70) + 6.0, 2.4, vec2(-0.14, -0.42), 0.07)) + vec3(1.0, 0.36, 0.12) * motes(at(-1.0) + 4.0, 1.3, vec2(0.08, -0.30), 0.09) * 0.6;
+}
+`,
+
+  // Koyuki, the Frost Mofu: snow falls without a sound, and above it the sky dances
+  "vitrix-mofu": `
+#define SUPER
+#define ALIVE 0.88
+const vec3 TRIM = vec3(0.70, 0.94, 1.0);
+${SHINE}
+vec3 scene() {
+  vec2 far = at(5.0);
+  vec3 c = mix(vec3(0.02, 0.03, 0.14), vec3(0.06, 0.20, 0.46), ramp(-1.4, 0.4, far.y)) + vec3(0.9, 0.97, 1.0) * (motes(at(6.0), 7.0, vec2(0), 0.10) + motes(at(5.4) + 5.0, 12.0, vec2(0), 0.11) * 0.7);
+  // curtains of northern light: a hem that wanders, and rays that go up from it
+  for (int i = 0; i < 4; i++) {
+    float n = float(i); vec2 q = at(4.6 - n * 0.5);
+    float hem = -0.55 - n * 0.16 + 0.26 * sin(q.x * (1.5 + n * 0.3) + uTime * (0.16 + n * 0.03) + n * 2.0) + 0.10 * sin(q.x * 4.3 - uTime * 0.23 + n), up = hem - q.y;
+    float rays = 0.45 + 0.55 * noise(vec2(q.x * 11.0 + sin(uTime * 0.2 + n) * 1.5, n * 7.0 + uTime * 0.12));
+    vec3 tone = mix(vec3(0.22, 1.0, 0.74), mix(vec3(0.26, 0.52, 1.0), vec3(0.84, 0.36, 1.0), n / 3.0), ramp(0.05, 0.75, up));
+    c += tone * ramp(-0.02, 0.05, up) * exp(-max(up, 0.0) * 2.2) * rays * 1.05;
+  }
+  // hills of snow, and firs that stand in them
+  for (int i = 0; i < 4; i++) {
+    float n = float(i); vec2 q = at(3.8 - n * 0.75);
+    float line = -0.04 + n * 0.17 + 0.13 * sin(q.x * (1.7 + n * 0.3) + n * 2.6) + 0.03 * noise(vec2(q.x * 6.0, n));
+    float lane = floor(q.x * 3.2 + n * 0.37), h = hash(vec2(lane, n + 2.0)), x = abs(fract(q.x * 3.2 + n * 0.37) - 0.5), tall = 0.22 + 0.26 * h, y = line + 0.03 - q.y;
+    float fir = step(0.52, h) * ramp(0.02, -0.02, x - 0.36 * (1.0 - y / tall) * (0.62 + 0.38 * fract(y / tall * 3.0))) * step(0.0, y) * step(y, tall);
+    c = mix(c, mix(vec3(0.05, 0.14, 0.32), vec3(0.12, 0.30, 0.52), n / 3.0), fir * 0.85);
+    vec3 snow = mix(vec3(0.16, 0.34, 0.66), vec3(0.74, 0.90, 1.0), n / 3.0) + vec3(0.25, 0.9, 0.75) * ramp(0.12, 0.0, q.y - line) * 0.30;
+    c = mix(c, snow * (0.75 + 0.25 * noise(q * vec2(3.0, 9.0) + n)), ramp(-0.008, 0.012, q.y - line));
+    c += vec3(0.85, 0.96, 1.0) * motes(q + n * 3.3, 4.6, vec2(0.10 + 0.05 * sin(uTime * 0.2 + n), 0.22), 0.11) * 0.8;
+  }
+  return c;
+}
+/** A snow crystal with six arms, about 1 across. */
+float flake(vec2 p) {
+  float a = abs(fract(atan(p.y, p.x) / TAU * 6.0) - 0.5) / 6.0 * TAU, r = length(p); vec2 q = r * vec2(cos(a), sin(a));
+  q = vec2(q.x, abs(q.y)); q = r * vec2(cos(TAU / 12.0 - a), sin(TAU / 12.0 - a));
+  return min(seg(q, vec2(0.0), vec2(0.42, 0.0)), min(seg(q, vec2(0.17, 0.0), vec2(0.25, 0.09)), seg(q, vec2(0.28, 0.0), vec2(0.35, 0.07))));
+}
+vec3 foil(vec2 p) {
+  // frost on a window: crystals, each turned its own way
+  vec2 q = turn(0.2) * p * 2.7, cell = floor(q), h = hash2(cell), f = turn(h.x * TAU) * (fract(q) - 0.5 + (h - 0.5) * 0.16);
+  float d = flake(f / (0.72 + 0.28 * h.y)), lit = pow(0.5 + 0.5 * sin(h.y * 5.0 + dot(p, vec2(2.0, 1.6)) + dot(uTilt, vec2(4.6, 3.6)) - uTime * 0.3), 5.0);
+  vec3 colors = prism(h.x * 0.4 + p.y * 0.25);
+  vec3 c = mix(vec3(0.62, 0.92, 1.0), colors, 0.5) * (ramp(0.024, 0.004, d) + exp(-d * 26.0) * 0.18) * (0.07 + lit * 0.70);
+  // it grows in from the edge
+  float rim = ramp(0.62, 1.05, max(abs(p.x), abs(p.y) / 1.38667) + 0.16 * fbm(p * 5.0));
+  c += mix(vec3(0.75, 0.95, 1.0), colors, 0.4) * rim * pow(noise(turn(0.9) * p * vec2(30.0, 5.0)) * noise(turn(-0.7) * p * vec2(5.0, 28.0)), 1.5) * 0.7;
+  return c + mix(vec3(0.85, 0.97, 1.0), colors, 0.4) * (sweep(p, vec2(0.65, -0.6), 5.5) * 0.30 + glitter(p, 24.0) * 0.9 + sparks(p, 3.8) * 1.2);
+}
+${FLUFFY}vec3 front() {
+  // flakes near your eyes: large, soft and slow
+  vec3 c = vec3(0.86, 0.96, 1.0) * (motes(at(-0.40), 3.6, vec2(0.12, 0.30), 0.07) + motes(at(-0.70) + 6.0, 2.3, vec2(-0.10, 0.26), 0.08));
+  return c + vec3(0.60, 0.80, 1.0) * motes(at(-1.05) + 3.0, 1.2, vec2(0.10, 0.20), 0.12) * 0.4;
+}
+`,
+
+  // Wakaba, the Meadow Mofu: a night in summer, and every seed in the air wants to become one more of it
+  "mosshara-mofu": `
+#define SUPER
+#define ALIVE 0.68
+const vec3 TRIM = vec3(0.84, 1.0, 0.56);
+${SHINE}
+/** A seed on its parachute: a stem with a crown of fine hairs. About 1 tall. */
+float seed(vec2 p) {
+  vec2 q = p - vec2(0.0, -0.10); float a = atan(q.x, -q.y), r = length(q);
+  float hair = ramp(0.16, 0.0, abs(fract(a * 2.2 + 0.5) - 0.5) * r * 2.4) * step(abs(a), 1.75) * ramp(0.36, 0.28, r) * step(0.02, r);
+  return max(hair * 0.8 + ramp(0.05, 0.0, abs(r - 0.32)) * step(abs(a), 1.75) * 0.45, ramp(0.022, 0.006, seg(p, vec2(0.0, -0.10), vec2(0.0, 0.26))) + ramp(0.050, 0.030, length((p - vec2(0.0, 0.29)) * vec2(1.5, 0.8))));
+}
+vec3 scene() {
+  vec2 far = at(4.8);
+  vec3 c = mix(vec3(0.02, 0.05, 0.13), vec3(0.05, 0.30, 0.28), ramp(-1.3, 0.3, far.y + fbm(far * 1.4) * 0.4)) + vec3(0.88, 1.0, 0.92) * (motes(at(5.8), 7.0, vec2(0), 0.10) + motes(at(5.2) + 5.0, 12.0, vec2(0), 0.11) * 0.6);
+  vec2 m = at(4.4) - vec2(-0.40, -0.92); float r = length(m), crescent = max(r - 0.36, 0.33 - length(m - vec2(0.15, -0.08)));
+  c = mix(c, vec3(1.0, 1.0, 0.78), ramp(0.012, -0.012, crescent)) + vec3(0.66, 0.95, 0.50) * exp(-max(crescent, 0.0) * 5.0) * 0.34;
+  // rows of grass, each bows a little later in the wind
+  for (int i = 0; i < 5; i++) {
+    float n = float(i); vec2 q = at(3.8 - n * 0.6); float wind = 0.10 * sin(uTime * 0.7 + q.x * 1.8 - n * 0.6) + 0.04 * sin(uTime * 1.7 + q.x * 5.0 + n);
+    float base = 0.04 + n * 0.16 + 0.10 * sin(q.x * 1.9 + n * 2.2), up = base - q.y, x = q.x * (9.0 - n) + wind * max(up + 0.3, 0.0) * 9.0 + n * 3.3, h = hash(vec2(floor(x), n));
+    float blade = ramp(0.03, -0.03, abs(fract(x) - 0.5) - 0.5 * (1.0 - up / (0.16 + 0.22 * h))) * step(up, 0.16 + 0.22 * h);
+    vec3 green = mix(vec3(0.06, 0.30, 0.26), vec3(0.26, 0.62, 0.20), n / 4.0) * (0.55 + 1.0 * ramp(-0.15, 0.32, up));
+    c = mix(c, green, max(blade, step(up, 0.0)) * 0.9);
+    c += vec3(0.95, 1.0, 0.45) * motes(q + n * 2.9, 3.4, vec2(0.06 * sin(uTime * 0.3 + n), -0.05), 0.10) * 0.9;
+    // seeds that drift between the rows
+    vec2 s = q * (2.3 - n * 0.2) - vec2(uTime * (0.09 + n * 0.012), -uTime * 0.045 + 0.10 * sin(uTime * 0.4 + n)) + n * 4.1, cell = floor(s), k = hash2(cell);
+    c += vec3(0.95, 1.0, 0.86) * seed(turn(0.35 * sin(uTime * 0.5 + k.x * TAU) - 0.2) * (fract(s) - 0.5 + (k - 0.5) * 0.3) * 1.5) * step(0.50, hash(cell + 2.2)) * (0.45 + n * 0.12);
+  }
+  return c;
+}
+vec3 foil(vec2 p) {
+  // clover, some with four leaves
+  vec2 q = turn(0.4) * p * 3.1, cell = floor(q), h = hash2(cell), f = turn(h.x * TAU) * (fract(q) - 0.5 + (h - 0.5) * 0.22);
+  float leaves = h.y > 0.7 ? 4.0 : 3.0, a = (fract(atan(f.y, f.x) / TAU * leaves) - 0.5) / leaves * TAU, r = length(f); vec2 l = r * vec2(cos(a), abs(sin(a)));
+  // each leaf is a heart that points to the middle
+  float heart = length(l - vec2(0.245, 0.062)) - 0.098; heart = min(heart, max(l.y * 0.80 - (l.x - 0.03) * 0.58, l.x - 0.24));
+  float lines = ramp(0.022, 0.0, abs(heart)) + ramp(0.0, -0.05, heart) * 0.22 + ramp(0.012, 0.0, l.y) * step(heart, 0.0) * 0.5;
+  float lit = pow(0.5 + 0.5 * sin(h.y * 4.5 + dot(p, vec2(1.6, 2.2)) + dot(uTilt, vec2(4.6, 3.6)) - uTime * 0.25), 5.0);
+  vec3 colors = prism(h.x * 0.4 + p.y * 0.25);
+  return mix(vec3(0.72, 1.0, 0.45), colors, 0.45) * lines * (0.06 + lit * 0.62) + mix(vec3(0.94, 1.0, 0.72), colors, 0.4) * (sweep(p, vec2(0.7, 0.5), 5.5) * 0.30 + glitter(p, 22.0) * 0.8 + sparks(p, 3.5) * 1.1);
+}
+${FLUFFY}vec3 front() {
+  // two seeds that almost touch your nose, and fireflies
+  vec3 c = vec3(0.90, 1.0, 0.45) * (motes(at(-0.40), 2.8, vec2(0.08, -0.10), 0.09) + motes(at(-0.80) + 4.0, 1.7, vec2(-0.08, -0.08), 0.06));
+  vec2 s = at(-0.60) * 1.15 - vec2(uTime * 0.11, -uTime * 0.05), cell = floor(s), k = hash2(cell + 6.0);
+  return c + vec3(0.96, 1.0, 0.90) * seed(turn(0.4 * sin(uTime * 0.6 + k.x * TAU)) * (fract(s) - 0.5 + (k - 0.5) * 0.35) * 2.1) * step(0.55, hash(cell + 7.7)) * 0.55;
+}
+`,
+
+  // Kage, the Dusk Mofu: an alley of paper lanterns, and the dusk that creeps through it
+  "nocthra-mofu": `
+#define SUPER
+#define ALIVE 0.95
+const vec3 TRIM = vec3(0.90, 0.70, 1.0);
+${SHINE}
+/** A paper lantern, 1 tall, around the origin: its color with how much of it there is. */
+vec4 lantern(vec2 p, vec3 paper, float flicker) {
+  float body = length(vec2(p.x, p.y * 0.86)) - 0.36, ribs = 0.93 + 0.07 * cos(p.y * 40.0), caps = max(abs(p.x) - 0.17, abs(abs(p.y) - 0.42) - 0.045);
+  vec3 c = mix(paper, vec3(1.0, 0.88, 0.50), ramp(0.40, 0.0, length(p - vec2(0.0, 0.08))) * 0.8) * ribs * flicker;
+  c = mix(c, vec3(0.16, 0.06, 0.20), ramp(0.01, -0.01, caps));
+  return vec4(c, max(ramp(0.015, -0.015, body), ramp(0.01, -0.01, caps)));
+}
+vec3 scene() {
+  vec2 far = at(5.2);
+  vec3 c = mix(vec3(0.05, 0.02, 0.15), vec3(0.42, 0.14, 0.46), ramp(-1.3, 0.35, far.y + fbm(far * 1.3) * 0.5)) + vec3(0.96, 0.88, 1.0) * motes(at(6.0), 7.5, vec2(0), 0.10);
+  vec2 m = at(4.8) - vec2(0.0, -0.62); float r = length(m);
+  c = mix(c, vec3(1.0, 0.86, 0.94) * (0.80 + 0.20 * noise(m * 5.0)), ramp(0.56, 0.54, r) * 0.85) + vec3(0.95, 0.45, 0.85) * exp(-max(r - 0.55, 0.0) * 3.0) * 0.38;
+  // houses on both sides, from the end of the alley to you, with a lantern under each roof
+  for (int i = 0; i < 6; i++) {
+    float n = float(i), depth = 4.4 - n * 0.72; vec2 q = at(depth); float side = sign(q.x), near = n / 5.0, wall = 0.34 + near * 0.68, x = abs(q.x) - wall;
+    float roof = -0.42 - near * 0.50 + 0.24 * max(x, -0.14) + 0.055 * exp(-max(x + 0.14, 0.0) * 11.0);
+    float eave = max(-x - 0.14, max(roof - q.y, q.y - roof - 0.055)), house = max(-x, roof - q.y);
+    vec3 wood = mix(vec3(0.30, 0.12, 0.42), vec3(0.07, 0.03, 0.14), near);
+    float slats = step(0.72, fract(x * 9.0)) * step(roof + 0.30, q.y);
+    c = mix(c, wood + vec3(1.0, 0.56, 0.24) * slats * (0.22 + 0.10 * hash(vec2(n, side))) * step(x, 0.6), ramp(0.008, -0.008, house) * 0.94);
+    c = mix(c, wood * 0.55 + vec3(0.62, 0.30, 0.72) * ramp(0.02, 0.0, abs(q.y - roof)) * 0.7, ramp(0.008, -0.008, eave));
+    float size = 0.20 + near * 0.16, sway = 0.10 * sin(uTime * (0.7 + 0.1 * n) + n * 1.9 + side); vec2 hang = vec2(side * (wall - 0.07), -0.36 - near * 0.50), l = turn(sway) * (q - hang) - vec2(0.0, size * 0.56);
+    float flicker = 0.86 + 0.14 * sin(uTime * 2.3 + n * 4.0 + side * 2.0) * sin(uTime * 3.7 + n); vec3 paper = mix(vec3(1.0, 0.56, 0.10), vec3(1.0, 0.42, 0.30), mod(n + step(0.0, side), 2.0));
+    vec4 lamp = lantern(l / size, paper, flicker);
+    c += paper * exp(-length(l) * (7.0 - near * 2.5)) * 0.55 * flicker; c = mix(c, lamp.rgb, lamp.a);
+    // dusk between the houses
+    float mist = fbm(vec2(q.x * 1.4 + uTime * (0.05 + n * 0.012), q.y * 2.6 - uTime * 0.03 + n * 4.3));
+    c = mix(c, mix(vec3(0.34, 0.12, 0.52), vec3(0.88, 0.46, 0.86), mist), ramp(0.40, 0.80, mist) * ramp(-0.35, 0.35, q.y) * 0.52);
+  }
+  return c;
+}
+vec3 foil(vec2 p) {
+  // waves as on old cloth: arcs in arcs, and the light rolls over them
+  vec2 q = p * vec2(3.0, 6.0); vec3 best = vec3(9.0); float id = 0.0;
+  for (int i = 0; i < 3; i++) { float row = floor(q.y) + 1.0 - float(i); vec2 f = vec2(fract(q.x + 0.5 * mod(row, 2.0)) - 0.5, (row + 1.0 - q.y) * 0.5); float r = length(f); if (r < 0.5 && f.y > -0.001 && row > best.y - 20.0) { if (best.x > 8.0) { best = vec3(r, row, f.y); id = hash(vec2(floor(q.x + 0.5 * mod(row, 2.0)), row)); } } }
+  float arcs = best.x > 8.0 ? 0.0 : ramp(0.045, 0.0, abs(best.x - 0.47)) + ramp(0.035, 0.0, abs(best.x - 0.33)) * 0.8 + ramp(0.030, 0.0, abs(best.x - 0.19)) * 0.6;
+  float lit = pow(0.5 + 0.5 * sin(p.x * 1.6 - p.y * 2.6 + id * 1.2 + dot(uTilt, vec2(4.6, 3.6)) - uTime * 0.45), 5.0);
+  vec3 colors = prism(p.x * 0.25 + p.y * 0.3 + id * 0.15);
+  return mix(vec3(0.84, 0.52, 1.0), colors, 0.5) * arcs * (0.05 + lit * 0.62) + mix(vec3(1.0, 0.88, 1.0), colors, 0.4) * (sweep(p, vec2(0.6, 0.65), 5.5) * 0.30 + glitter(p, 23.0) * 0.8 + sparks(p, 3.6) * 1.1);
+}
+${FLUFFY}vec3 front() {
+  // wisps of dusk along the sides, and dust in the light of the lanterns
+  vec2 q = at(-0.5); float wisp = fbm(vec2(q.x * 1.5 - uTime * 0.08, q.y * 2.6 + uTime * 0.05));
+  vec3 c = vec3(0.62, 0.32, 0.92) * ramp(0.50, 0.85, wisp) * ramp(0.45, 1.05, abs(q.x)) * 0.40;
+  return c + vec3(1.0, 0.68, 0.86) * (motes(at(-0.40), 3.0, vec2(0.08, -0.12), 0.07) + motes(at(-0.85) + 4.0, 1.8, vec2(-0.10, -0.14), 0.05));
 }
 `,
 

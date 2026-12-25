@@ -47,6 +47,20 @@ export const ChainState = schema({
 }, "ChainState");
 export type ChainState = SchemaType<typeof ChainState>;
 
+/** A card that was played, or an Action that was used, for the log of the match. */
+export const PlayState = schema({
+  seat: t.uint8(),
+  card: t.string(),
+  look: t.string().default(""),
+  round: t.uint8(),
+  action: t.boolean().default(false),
+  /** The card of the monster it was aimed at, or "". */
+  onto: t.string().default(""),
+  /** Its target was gone when it was its turn on the chain. */
+  lost: t.boolean().default(false),
+}, "PlayState");
+export type PlayState = SchemaType<typeof PlayState>;
+
 /** `Showdown` in the rules. There is one while `moon` isn't -1. */
 export const ShowdownState = schema({
   moon: t.int8().default(-1),
@@ -98,6 +112,8 @@ export const CafeState = schema({
   moons: t.array(MoonState),
   monsters: t.map(MonsterState),
   showdown: ShowdownState,
+  /** Everything played so far, the latest last. */
+  plays: t.array(PlayState),
   /** Bit per seat that played a Showdown Trick this turn. */
   cast: t.uint8().default(0),
   /** The lesson at the tutorial table: no clock, and the bot explains. */

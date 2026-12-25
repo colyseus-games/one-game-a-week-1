@@ -2,7 +2,7 @@
 Builds the arena the matches are played on from hewn blocks, paints them and bakes their light. Run with Blender:
   blender -b --factory-startup -P scripts/art/arena.py -- <out dir> [picture size] [samples]
 Out: arena.glb (one mesh, one set of UVs) and arena-raw.npz (shade, the light the neon throws, and the neon itself), from
-which finish.py makes arena-color.webp and arena-glow.webp. Units are the game's: the table is 4 x 2.6, y is up, +z is towards you. In here z is up and y is away.
+which finish.py makes arena-color.webp and arena-glow.webp. Run squeeze.mjs on arena.glb after, or the assets get too big. Units are the game's: the table is 4 x 2.6, y is up, +z is towards you. In here z is up and y is away.
 The look is the creatures' (Documentation/CreatureArt): flat faces, straight uneven edges, one color for each face, light along worn edges and blue in the
 gaps. The floor is calmer than what stands on it.
 """
